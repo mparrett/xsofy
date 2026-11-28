@@ -714,9 +714,9 @@
   (let [trs (triggers {:kind :death :creature "ogre" :dist 1 :dir 0})]
     (is (= [:ogre-squeal] (map :shot trs)))))
 
-(deftest the-blink-fizzles-on-its-bright-frames-then-ramps-out
+(deftest the-blink-is-a-schtick-then-a-fizzle
   (let [trs (sfx/death-blink-shots)]
-    (is (= [0 75 225 375 525] (map :delay-ms trs)))
-    (is (= [:blink-burst :blink-burst :blink-burst :blink-burst :blink-ramp] (map :shot trs)))
+    (is (= [:blink-sch :blink-tick :blink-fizz] (map :shot trs)))
+    (is (apply < (map :delay-ms trs)))
     (testing "no group: the death's cut of the turn's sounds leaves it"
       (is (not-any? :group trs)))))
