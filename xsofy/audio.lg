@@ -440,7 +440,7 @@
    a click, no shorter) and every effect with it (the killing blow too,
    2026-11-27), but for the @'s blink, which plays from 0 (S264, 750 ms);
    :silence-ms passes with nothing else, then the outro starts at zero and
-   glides up over :in-s, so the blip-out (about 3.35 s in) lands while it
+   glides up over :in-s, so the blip-out (the death fade's end, 2.4 s in as of 2026-11-29) lands while it
    rises."
   {:out-ms 20 :silence-ms 1200 :in-s 3.0})
 
