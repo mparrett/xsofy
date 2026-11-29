@@ -585,6 +585,11 @@
      (:gold world) (:depth world) (:seed-input world)
      (mapv shown creatures)]))
 
+;; The player as the sidebar last drew it. The killing blow takes the player
+;; out of the world before the next redraw, so without this the bar would
+;; stay at the HP before the blow (see draw-death-hp!).
+(def ^:private sidebar-player (atom nil))
+
 (defn render-sidebar [world r]
   (when r
    (let [creatures (sidebar-visible-creatures world)
@@ -593,6 +598,7 @@
     (reset! sidebar-drawn k)
     (ui/clear-rect r)
     (when-let [player (get-in world [:entities :player])]
+    (reset! sidebar-player player)
     (let [hp (or (get-in player [:body :hp]) 0)
           max-hp (or (get-in player [:body :max-hp]) 1)
           str_ (or (get-in player [:body :strength]) 0)
@@ -1920,6 +1926,16 @@
           step [1 2 3 4]
           :let [k (/ step 4.0)]]
       [(+ start (* ramp k)) (inc x) (inc y) ch (toward-bg fg k) (toward-bg bg k)])))
+
+(defn draw-death-hp!
+  "Redraw the sidebar with the dead player's HP at 0, before the death fade
+   captures the screen: the player is gone from `world`, so the last redraw
+   showed the HP before the killing blow."
+  [world tw th]
+  (when-let [p @sidebar-player]
+    (when-let [r (:sidebar (ui/layout tw th))]
+      (sfx/with-frame
+        (render-sidebar (assoc-in world [:entities :player] (assoc-in p [:body :hp] 0)) r)))))
 
 (defn death-fade-plan
   "Every write the fade makes on a tw x th terminal, as [ms col row ch fg bg]

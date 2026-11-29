@@ -510,6 +510,7 @@
                ;; read and dropped meanwhile, so an attack key still held as you
                ;; die can't skip the death screen. A resize cuts it short; the
                ;; loop below then draws the scene at the new size.
+               _ (render/draw-death-hp! world tw th)
                _ (let [plan (render/death-fade-plan world tw th)
                        t0 (ui/millis)
                        r (ui/run-loop
