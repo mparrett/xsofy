@@ -42,12 +42,27 @@
 (defn apply-bg [rgb]
   (let [[r g b] rgb] (term/set-bg r g b)))
 
+;; What the helpers below last wrote to each cell, {[col row] [ch fg bg]}.
+;; The map keeps its own (render/cell-appearance); this covers the panels,
+;; so the death's flicker can redraw the sidebar and log dimmed. The panels
+;; write a few hundred cells a turn at most.
+(def drawn-cells (atom {}))
+
+(defn- remember! [x y text fg bgg]
+  (swap! drawn-cells
+         (fn [m]
+           (loop [m m i 0 cs (seq text)]
+             (if cs
+               (recur (assoc m [(+ x i) y] [(str (first cs)) fg bgg]) (inc i) (next cs))
+               m)))))
+
 (defn clear-rect [r]
   (apply-fg bg)
   (apply-bg bg)
   (dotimes [y (:h r)]
     (term/move-cursor (:x r) (+ (:y r) y))
-    (term/write (apply str (repeat (:w r) " ")))))
+    (term/write (apply str (repeat (:w r) " ")))
+    (remember! (:x r) (+ (:y r) y) (apply str (repeat (:w r) " ")) bg bg)))
 
 (defn write-at [r x y text fg bgg]
   (when (and r (>= y 0) (< y (:h r)) (>= x 0))
@@ -57,7 +72,8 @@
       (term/move-cursor (+ (:x r) x) (+ (:y r) y))
       (apply-fg fg)
       (apply-bg bgg)
-      (term/write text))))
+      (term/write text)
+      (remember! (+ (:x r) x) (+ (:y r) y) text fg bgg))))
 
 (defn write-line [r y text fg bgg]
   (when (and r (>= y 0) (< y (:h r)))
@@ -70,7 +86,8 @@
       (apply-bg bgg)
       (term/write text)
       (when (> pad 0)
-        (term/write (apply str (repeat pad " ")))))))
+        (term/write (apply str (repeat pad " "))))
+      (remember! (:x r) (+ (:y r) y) (str text (apply str (repeat (max 0 pad) " "))) fg bgg))))
 
 ;; --- Smooth Bar ---
 ;; Renders a bar using background colors.
@@ -97,7 +114,8 @@
           (term/move-cursor (+ (:x r) i) (+ (:y r) y))
           (apply-fg text-color)
           (apply-bg cell-bg)
-          (term/write ch))))))
+          (term/write ch)
+          (remember! (+ (:x r) i) (+ (:y r) y) ch text-color cell-bg))))))
 
 ;; --- Panels ---
 ;; A panel is a box drawn over the game rather than in place of it, sized to
