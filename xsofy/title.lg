@@ -163,11 +163,11 @@
     (fn [r] (and (>= (:x r) x0) (<= (:x r) x1) (>= (:y r) y0) (<= (:y r) y1)))))
 
 (defn- draw-title-text
-  "The title, prompt and seed lines at fades tf (title) and pf (prompt and
-   seed), the prompt pulsing at `pulse`. Unframed. `force?` draws the prompt
-   and seed even at pf 0, so a fade-out ends on background, not on the last
+  "The title, prompt and seed lines at fades tf (title), pf (prompt) and sf
+   (seed), the prompt pulsing at `pulse`. Unframed. `force?` draws the prompt
+   and seed even at fade 0, so a fade-out ends on background, not on the last
    visible step."
-  [{:keys [title subtitle seed]} tw th tf pf pulse force?]
+  [{:keys [title subtitle seed]} tw th tf pf sf pulse force?]
   (let [cx (quot tw 2)
         cy (quot th 2)
         tx (max 1 (- cx (quot (count title) 2)))
@@ -183,13 +183,13 @@
         (term/move-cursor sx (+ cy 2))
         (term/set-fg bright bright bright)
         (term/set-bg bg bg bg)
-        (term/write subtitle))
-      ;; seed — dim, under the subtitle. Note it to replay this run via ?seed=.
-      (when sline
-        (term/move-cursor ssx (+ cy 4))
-        (term/set-fg (from-bg 90 pf) (from-bg 85 pf) (from-bg 70 pf))
-        (term/set-bg bg bg bg)
-        (term/write sline)))))
+        (term/write subtitle)))
+    ;; seed — dim, under the subtitle. Note it to replay this run via ?seed=.
+    (when (and sline (or force? (> sf 0.0)))
+      (term/move-cursor ssx (+ cy 4))
+      (term/set-fg (from-bg 90 sf) (from-bg 85 sf) (from-bg 70 sf))
+      (term/set-bg bg bg bg)
+      (term/write sline))))
 
 (defn draw-frame
   ;; The 7-arity derives elapsed from the frame at the nominal title-frame-ms
@@ -221,10 +221,10 @@
             (do (term/set-fg fr fg fb)
                 (term/set-bg (from-bg (* cr 0.12) b) (from-bg (* cg 0.12) b) (from-bg (* cb 0.12) b))
                 (term/write (:glyph r)))))))
-    (draw-title-text {:title title :subtitle subtitle :seed seed} tw th
-                     (ramp elapsed-ms title-text-in-ms)
-                     (ramp elapsed-ms title-prompt-in-ms)
-                     (sfx/rune-brightness 0 frame) false)))))
+    (let [pf (ramp elapsed-ms title-prompt-in-ms)]
+      (draw-title-text {:title title :subtitle subtitle :seed seed} tw th
+                       (ramp elapsed-ms title-text-in-ms) pf pf
+                       (sfx/rune-brightness 0 frame) false))))))
 
 (defn show-title-screen
   "Run the title screen until a key, and return {:title :scheme :rng :handoff}.
@@ -337,6 +337,10 @@
 ;; Depth label waits for it; then the label fades in over label-fade steps,
 ;; and the message starts msg-start steps after the label.
 (def descent-text-fade-steps 14)
+;; Matt, 2026-11-28: "Press any key" goes first and fast, answering the key;
+;; the title and seed hold a moment, then follow, still done by text-fade.
+(def descent-prompt-fade-steps 5)
+(def descent-title-hold-steps 3)
 (def descent-label-fade-steps 13)
 (def descent-msg-start-step 8)
 (def descent-fresh-runes 25)      ;; runes scattered when none are handed over
@@ -445,8 +449,11 @@
       ;; the runes so a rising rune passes over it. One extra frame at 0 leaves
       ;; its cells at background.
       (when (and text (< (- t spf) descent-text-fade-steps))
-        (let [k (max 0.0 (- 1.0 (/ t descent-text-fade-steps)))]
-          (draw-title-text text tw th (* k (:tf text)) (* k (:pf text)) (:pulse text) true)))
+        (let [pk (max 0.0 (- 1.0 (/ t descent-prompt-fade-steps)))
+              k (max 0.0 (- 1.0 (/ (max 0.0 (- t descent-title-hold-steps))
+                                   (- descent-text-fade-steps descent-title-hold-steps))))]
+          (draw-title-text text tw th (* k (:tf text)) (* pk (:pf text)) (* k (:pf text))
+                           (:pulse text) true)))
       (doseq [r runes]
         (let [;; a rune handed over mid fade-in brightens to full, and its
               ;; depth dimming eases in alongside, so it doesn't jump on the
