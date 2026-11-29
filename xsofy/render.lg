@@ -1958,10 +1958,19 @@
           [(+ hold out (* linger (/ i 8.0))) pc pr (if (pos? k) pch " ")
            (toward-bg pdim k) (toward-bg pbg k)])
         t-in (+ hold out linger beat)
+        ;; the sidebar, log and bars as last drawn, inside today's panels so
+        ;; a closed popup's leftovers stay out; blank cells need no flicker
+        panels (keep (fn [[k r]] (when (and r (not= k :map)) r)) (ui/layout tw th))
+        panel-cells (for [[[x y :as c] [ch fg bg]] @ui/drawn-cells
+                          :when (and (not (and (= ch " ") (= bg ui/bg)))
+                                     (some (fn [r] (and (>= x (:x r)) (< x (+ (:x r) (:w r)))
+                                                        (>= y (:y r)) (< y (+ (:y r) (:h r)))))
+                                           panels))]
+                      [c [ch fg bg]])
         dark-events
-        (for [[[col row] app] drawn
+        (for [[[col row] [ch fg bg]] (concat (map (fn [[c app]] [c (app->cell app)]) drawn)
+                                             panel-cells)
               :when (not (and (= col pc) (= row pr)))
-              :let [[ch fg bg] (app->cell app)]
               [t k] death-dark-steps]
           [t col row ch (toward-bg fg k) (toward-bg bg k)])
         in-events (fade-in-events (death-scene world tw th) tw th t-in ms)]
