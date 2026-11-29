@@ -438,10 +438,10 @@
    it keeps playing\"; then \"sound needs to stop immediately and the
    abrupt silence felt\". So the floor's music stops in :out-ms (short of
    a click, no shorter) and every effect with it (the killing blow too,
-   2026-11-27), but for the @'s blink, which plays from 0 (S264, 750 ms);
-   :silence-ms passes with nothing else, then the outro starts at zero and
-   glides up over :in-s, so the blip-out (the death fade's end, 2.4 s in as of 2026-11-29) lands while it
-   rises."
+   2026-11-27), but for the @'s blink, which plays from 0 (S262 + S263,
+   0.49 s); :silence-ms passes with nothing else, then the outro starts at
+   zero and glides up over :in-s, so the blip-out (the death fade's end,
+   2.4 s in as of 2026-11-29) lands while it rises."
   {:out-ms 20 :silence-ms 1200 :in-s 3.0})
 
 (defn outro-plan
