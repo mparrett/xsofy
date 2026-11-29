@@ -1883,6 +1883,15 @@
   [[0 :white] [75 :base] [150 :off] [225 :base] [300 :off] [375 :base]
    [525 0.25] [600 0.5] [675 0.75] [750 :dim]])
 
+;; The screen flickers dark under the blink (Matt, 2026-11-28: "darken
+;; everything on screen ... more like a flicker darkness"): [ms brightness]
+;; for every map cell but the @, on the blink's beat but opposite it, so the
+;; @ goes white as the room drops out. It settles a little dim for the
+;; close-in, whose edge dims cells further before they go dark.
+(def ^:private death-dark-steps
+  [[0 0.3] [75 1.0] [150 0.35] [225 1.0] [300 0.4] [375 1.0] [450 0.5]
+   [525 0.9] [600 0.82] [675 0.76] [750 0.7]])
+
 (defn- toward-bg
   "Colour `c` faded by `k` (0 dark .. 1 full) toward the screen background."
   [c k]
@@ -1973,8 +1982,16 @@
           [(+ hold out (* linger (/ i 8.0))) pc pr (if (pos? k) pch " ")
            (toward-bg pdim k) (toward-bg pbg k)])
         t-in (+ hold out linger beat)
+        dark-events
+        (for [[[col row] app] drawn
+              :when (not (and (= col pc) (= row pr)))
+              :let [[ch fg bg] (app->cell app)]
+              [t k] death-dark-steps]
+          [t col row ch (toward-bg fg k) (toward-bg bg k)])
         in-events (fade-in-events (death-scene world tw th) tw th t-in ms)]
-    {:events (vec (sort-by first (concat flash-events out-events linger-events in-events)))
+    ;; sort-by is stable: at a shared ms, the flash's @ write stays ahead of
+    ;; the map's, and the map's ahead of the close-in's
+    {:events (vec (sort-by first (concat flash-events dark-events out-events linger-events in-events)))
      :total (+ t-in in ramp)
      :i (atom 0)}))
 
