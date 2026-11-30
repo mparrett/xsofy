@@ -64,6 +64,20 @@
     (term/write (apply str (repeat (:w r) " ")))
     (remember! (:x r) (+ (:y r) y) (apply str (repeat (:w r) " ")) bg bg)))
 
+(defn clear-rows
+  "Blank rows [from, to) of `r` (to defaults to its height). For a panel that
+   redraws by overwriting its padded lines and blanking only what's left:
+   clearing the whole panel first shows as flicker where the terminal ignores
+   synchronized output (xterm.js 5.5 does)."
+  ([r from] (clear-rows r from (:h r)))
+  ([r from to]
+   (doseq [y (range (max 0 from) (min to (:h r)))]
+     (term/move-cursor (:x r) (+ (:y r) y))
+     (apply-fg bg)
+     (apply-bg bg)
+     (term/write (apply str (repeat (:w r) " ")))
+     (remember! (:x r) (+ (:y r) y) (apply str (repeat (:w r) " ")) bg bg))))
+
 (defn write-at [r x y text fg bgg]
   (when (and r (>= y 0) (< y (:h r)) (>= x 0))
     (let [text (or (str text) "")

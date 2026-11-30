@@ -690,8 +690,12 @@
          k (sidebar-key world r creatures)]
     (when (not= k @sidebar-drawn)
     (reset! sidebar-drawn k)
-    (ui/clear-rect r)
-    (when-let [player (get-in world [:entities :player])]
+    ;; every line below is padded to the width, so they overwrite the old
+    ;; column in place and only the rows past the end get blanked; a clear
+    ;; first showed the column empty for a moment on every redraw
+    (if-not (get-in world [:entities :player])
+      (ui/clear-rect r)
+    (let [player (get-in world [:entities :player])]
     (reset! sidebar-player player)
     (let [hp (or (get-in player [:body :hp]) 0)
           max-hp (or (get-in player [:body :max-hp]) 1)
@@ -746,7 +750,8 @@
       (doseq [c creatures]
         (when (< @row (:h r))
           (let [next-row (render-creature-entry r @row c)]
-            (reset! row (or next-row (+ @row 2))))))))))))
+            (reset! row (or next-row (+ @row 2))))))
+      (ui/clear-rows r @row))))))))
 
 ;; --- Top Bar (narrow-width HP/status; replaces the folded sidebar) ---
 ;; One row, left-aligned (it does NOT fill the width): a fixed-width HP bar
@@ -920,7 +925,6 @@
 
 (defn render-log [world r]
   (when r
-    (ui/clear-rect r)
     (let [log (vec (or (:log world) []))
           n (:h r)
           ;; n entries always cover n rows; wrapping only makes them longer
@@ -929,6 +933,9 @@
           lines (if (> (count lines) n) (subvec lines (- (count lines) n)) lines)
           cnt (count lines)
           newest (dec (count recent))]
+      ;; lines sit at the bottom and are padded to the width; blank only the
+      ;; rows above them instead of clearing first (see ui/clear-rows)
+      (ui/clear-rows r 0 (- n cnt))
       (dotimes [i cnt]
         (let [{:keys [text entry]} (nth lines i)
               age (- newest entry)
