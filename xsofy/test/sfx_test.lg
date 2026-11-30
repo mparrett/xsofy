@@ -720,3 +720,23 @@
     (is (apply < (map :delay-ms trs)))
     (testing "no group: the death's cut of the turn's sounds leaves it"
       (is (not-any? :group trs)))))
+
+(deftest the-grave-ambience-starts-when-the-stone-has-faded-in
+  (testing "after every phase of the death fade (4430 ms as of 2026-11-29)"
+    (is (= 4430 (sfx/grave-in-ms {:flash 400 :hold 120 :out 1080 :linger 600 :beat 300 :in 1400 :ramp 530}))))
+  (is (nil? (sfx/grave-in-ms nil))))
+
+(deftest the-grave-ambience-is-s272s-wind-with-sparse-quieter-crickets
+  (let [ws (map sfx/grave-window-shots (range 4))
+        chirps (filter #(= :grave-chirp (:shot %)) (apply concat ws))]
+    (testing "every window holds the wind from its start"
+      (is (every? #(= :grave-wind (:shot (first %))) ws)))
+    (testing "all in the group a new run cuts"
+      (is (every? #(= :grave (:group %)) (apply concat ws))))
+    (testing "everything lands inside its window"
+      (is (every? #(< (get % :delay-ms 0) sfx/grave-window-ms) (apply concat ws))))
+    (testing "sparse: S272 has 36 chirps in 24 s, near and far (12 and 6 in
+              its 12 s row); these, at most a third of that"
+      (is (<= (/ (count chirps) 4) 12)))
+    (testing "quieter than S272's near chirp at the board's level (0.4 x 0.18)"
+      (is (every? #(< (:gain %) (* 0.4 0.18)) chirps)))))

@@ -184,6 +184,14 @@
    ;; crushed-pulse chirp, sagging down, the descent's tone.
    {:name :death-blip :gate-ms 500
     :patch [[:env 0.002 0.16 0 0.1] [:osc 0 :pulse 5 0.14] [:mul] [:lpf 900] [:crush 3000 5] [:lpf 3200] [:verb 0.4] [:out 0.45 0.5]]}
+   ;; Under the gravestone, S272 (round 59, Matt 2026-11-29): a little wind
+   ;; swelling and falling, held 7 s so the 6 s windows overlap, and a
+   ;; cricket's chirp pulse, a high sine 30 ms long.
+   {:name :grave-wind :gate-ms 7000
+    :patch [[:env 1.5 0.1 1 2.0] [:osc 0 :noise 0 1] [:mul] [:lfo 0.17 0] [:svf 600 0.55 1 1.0]
+            [:lfo 0.11 0] [:scale 0.6 0.4] [:mul] [:lpf 1500] [:out 0.5 0.5]]}
+   {:name :grave-chirp :gate-ms 40
+    :patch [[:env 0.004 0.025 0 0.015] [:osc 36 :sine 0 0] [:mul] [:verb 0.2] [:out 0.4 0.5]]}
    ;; The @ blinking out as you die (round 58, Matt 2026-11-28: "S262 with
    ;; concated S263"): a short "sch" of bright noise, a click, then a high
    ;; crackle thinning out, cut dead at about 0.49 s.
@@ -686,6 +694,43 @@
   [fade]
   (when fade
     (+ (get fade :flash 0) (get fade :hold 0) (get fade :out 0) (get fade :linger 0))))
+
+(defn grave-in-ms
+  "When the gravestone scene has faded in, in ms from death: the sum of every
+   phase of the death fade, read from it as blip-out-ms is. Nil without a
+   fade."
+  [fade]
+  (when fade (reduce + (vals fade))))
+
+(def grave-window-ms
+  "The grave ambience loops in windows this long; its wind is held longer,
+   so each window's wind overlaps the next."
+  6000)
+
+(def ^:private grave-chirps
+  "Chirp starts in ms within each window, cycling: [near far]. Matt asked
+   S272's crickets to be sparse (2026-11-29): about one near chirp in 3 s
+   where S272 had one in 1.1 s, the far one in 12 s."
+  [[[800 3900] [2500]]
+   [[2100] []]
+   [[600 1700 4800] [4100]]
+   [[3200] []]])
+
+(defn grave-window-shots
+  "Window `k` of the ambience under the gravestone: S272's wind and its
+   crickets, sparse and 4 dB under the board's row (Matt: \"a little
+   quieter\"). Gains are the board's (the row's 0.18 times its triggers').
+   Every shot is in the group :grave, which a new run cuts."
+  [k]
+  (let [[near far] (nth grave-chirps (mod k (count grave-chirps)))
+        chirp (fn [s g pan note]
+                (for [i (range 4)]
+                  {:shot :grave-chirp :note note :gain g :pan pan :delay-ms (+ s (* 35 i))
+                   :seed (+ 72 k s i)}))]
+    (mapv #(assoc % :group :grave)
+          (concat [{:shot :grave-wind :note 60 :gain 0.072 :pan 0.5 :seed (+ 72 k)}]
+                  (mapcat #(chirp % 0.045 0.35 74) near)
+                  (mapcat #(chirp % 0.023 0.8 72) far)))))
 
 (defn death-blink-shots
   "The @ blinking out, from your death: S262's schtick, then S263's
