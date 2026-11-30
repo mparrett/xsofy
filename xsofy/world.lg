@@ -1439,7 +1439,7 @@
                      (snd/cue :pickup))
                  (rest items))
           (if (= :runestone (:template item))
-            (recur (snd/cue (consume-runestone w item) :pickup)
+            (recur (snd/cue (consume-runestone w item) :pickup {:item :runestone})
                    (rest items))
           (let [result (ent/pickup-item w (:id item) :player)]
             (if result
