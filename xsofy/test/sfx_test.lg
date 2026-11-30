@@ -722,8 +722,8 @@
       (is (not-any? :group trs)))))
 
 (deftest the-grave-ambience-starts-when-the-stone-has-faded-in
-  (testing "after every phase of the death fade (4430 ms as of 2026-11-29)"
-    (is (= 4430 (sfx/grave-in-ms {:flash 400 :hold 120 :out 1080 :linger 600 :beat 300 :in 1400 :ramp 530}))))
+  (testing "after every phase of the death fade (render.lg's map, 4230 ms as of 2026-11-29)"
+    (is (= 4230 (sfx/grave-in-ms {:flash 400 :hold 120 :out 1080 :linger 600 :beat 300 :in 1400 :ramp 330}))))
   (is (nil? (sfx/grave-in-ms nil))))
 
 (deftest the-grave-ambience-is-s272s-wind-with-sparse-quieter-crickets
