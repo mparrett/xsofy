@@ -125,6 +125,8 @@
       :tick (let [st (update-in state [:ui :frame] (fn [f] (inc (or f 0))))
                   ak (auto-key-for world)
                   sz (term/size)]
+              ;; the HP bar's lost chunk runs on the wall clock, between turns
+              (when (render/hp-bar-animating?) (render/animate-hp-bar! world))
               (cond
                 ak (play-advance st world ak)
                 (or (:redraw? st) (and sz (not= sz (:size st))))

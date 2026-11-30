@@ -585,6 +585,100 @@
      (:gold world) (:depth world) (:seed-input world)
      (mapv shown creatures)]))
 
+;; --- HP bar: the chunk you lost lingers (Matt's pick, hp-bar-mock B with
+;; the soft flash, 2026-11-29) ---
+;; On a hit the bar flashes at the old value for a frame, then drops; the lost
+;; part stays dark, holds longer the more it took, then fades. A hit while it's
+;; up grows it and restarts the hold. The killing blow drops straight to 0.
+;; Cosmetic and on the wall clock, kept out of the world, so replays don't see it.
+(def hp-flash-ms 30)
+(def hp-ghost-go-ms 150)
+(def ^:private hp-flash-color [188 75 68])
+(def ^:private hp-ghost-color [88 22 22])
+(def ^:private hp-fill [140 30 30])
+(def ^:private hp-empty [40 12 12])
+(def ^:private hp-text [220 180 160])
+(defn- hp-ghost-hold
+  "ms the lost chunk holds: 100 plus 15 per bar cell it covers, at most 350."
+  [cells]
+  (min 350 (+ 100 (* 15 cells))))
+
+(def ^:private hp-shown (atom nil))
+;; {:from :to :at :hold}; nil when no chunk is up. :at stays nil until the
+;; first tick after the turn: the turn draws the bar as it was, then plays its
+;; animations (a dragon's shot blocks ~180 ms), and the flash should come as
+;; the blow lands, not sit on screen through the shot.
+(def ^:private hp-ghost (atom nil))
+;; where the HP bars are drawn, {panel-key [panel-rect bar-rect row]}, so a
+;; tick can redraw just them
+(def ^:private hp-bars (atom {}))
+
+(defn- note-hp!
+  "Start, grow or drop the lost chunk as the drawn HP changes."
+  [hp max-hp]
+  (let [prev @hp-shown
+        now (ui/millis)]
+    (reset! hp-shown hp)
+    (cond
+      (or (nil? prev) (= hp prev)) nil
+      (or (> hp prev) (<= hp 0)) (reset! hp-ghost nil)
+      :else
+      (let [g @hp-ghost
+            up? (and g (or (nil? (:at g))
+                           (< (- now (:at g)) (+ hp-flash-ms (:hold g) hp-ghost-go-ms))))
+            from (if up? (max (:from g) prev) prev)
+            cells (* ui/sidebar-width (/ (float (- from hp)) (float (max 1 max-hp))))]
+        (reset! hp-ghost {:from from :to hp :at nil :hold (hp-ghost-hold cells)})))))
+
+(defn- draw-hp-bar!
+  "The HP bar at row `row` of `r`, flashing or with its lost chunk as due."
+  [r row hp max-hp now]
+  (let [g @hp-ghost
+        age (when (and g (:at g)) (- now (:at g)))]
+    (cond
+      ;; not landed yet: the bar as it was before the blow
+      (and g (nil? age))
+      (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp hp-fill hp-empty hp-text)
+      (and g (< age hp-flash-ms))
+      ;; the flash: the bar as it was before the hit, brightened
+      (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp
+              hp-flash-color hp-empty [255 240 230])
+      :else
+      (let [u (when g (- age hp-flash-ms (:hold g)))
+            k (cond (nil? g) 0.0
+                    (<= u 0) 1.0
+                    :else (max 0.0 (- 1.0 (/ (float u) hp-ghost-go-ms))))]
+        (ui/bar r row (str " HP " hp "/" max-hp) hp max-hp hp-fill hp-empty hp-text
+                (when (pos? k) {:from (:from g) :k k :color hp-ghost-color}))))))
+
+(defn hp-bar-animating?
+  "A lost chunk is still on the HP bar: the play loop's tick should call
+   animate-hp-bar!."
+  []
+  (some? @hp-ghost))
+
+(defn animate-hp-bar!
+  "Redraw just the HP bars for the chunk's flash, hold and fade; once it has
+   gone, draw them clean and stop."
+  [world]
+  (when-let [g0 @hp-ghost]
+    (let [now (ui/millis)
+          ;; the first tick after the turn: the blow lands now
+          g (if (:at g0) g0 (swap! hp-ghost assoc :at now))
+          player (get-in world [:entities :player])
+          [tw th] (or (term/size) [0 0])
+          lay (ui/layout tw th)]
+      (when (>= now (+ (:at g) hp-flash-ms (:hold g) hp-ghost-go-ms))
+        (reset! hp-ghost nil))
+      (when player
+        (let [hp (or (get-in player [:body :hp]) 0)
+              max-hp (or (get-in player [:body :max-hp]) 1)]
+          (sfx/with-frame
+            (doseq [[k [panel r row]] @hp-bars
+                    ;; only a panel still on screen where it was drawn
+                    :when (= panel (get lay k))]
+              (draw-hp-bar! r row hp max-hp now))))))))
+
 ;; The player as the sidebar last drew it. The killing blow takes the player
 ;; out of the world before the next redraw, so without this the bar would
 ;; stay at the HP before the blow (see draw-death-hp!).
@@ -619,9 +713,9 @@
       ;; player header + HP bar
       (ui/write-line r @row " @ You" [255 220 80] ui/bg)
       (swap! row inc)
-      (ui/bar r @row (str " HP " hp "/" max-hp)
-              hp max-hp
-              [140 30 30] [40 12 12] [220 180 160])
+      (note-hp! hp max-hp)
+      (swap! hp-bars assoc :sidebar [r r @row])
+      (draw-hp-bar! r @row hp max-hp (ui/millis))
       (swap! row inc)
       ;; stats
       (ui/write-line r @row (str " Str " str_ "  Def " def-val) [140 130 110] ui/bg)
@@ -676,8 +770,9 @@
             ;; HP bar: same width + palette the sidebar uses, left-aligned.
             hp-w    (min ui/sidebar-width (:w r))
             hp-rect (assoc r :w hp-w)]
-        (ui/bar hp-rect 0 (str " HP " hp "/" max-hp)
-                hp max-hp [140 30 30] [40 12 12] [220 180 160])
+        (note-hp! hp max-hp)
+        (swap! hp-bars assoc :topbar [r hp-rect 0])
+        (draw-hp-bar! hp-rect 0 hp max-hp (ui/millis))
         ;; Badges, then depth, flowed left→right after the HP bar. Each badge
         ;; is clipped out (not truncated) if it won't fit whole.
         (let [statuses (status/entity-active-statuses player)
