@@ -338,6 +338,10 @@
   (let [arm-id (equipped world entity-id :armor)]
     (when arm-id (get-in world [:entities arm-id]))))
 
+(defn get-ring [world entity-id]
+  (let [ring-id (equipped world entity-id :ring)]
+    (when ring-id (get-in world [:entities ring-id]))))
+
 (defn get-weapon-damage [world entity-id]
   (let [wep (get-weapon world entity-id)]
     (if wep

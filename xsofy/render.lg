@@ -517,21 +517,64 @@
    :confused {:fill [150 60 180] :empty [35 15 40]}
    :haste    {:fill [200 200 60] :empty [45 45 12]}})
 
-(defn render-status-bars
-  "Render status effect bars starting at row. Returns next row."
-  [r row entity]
-  (let [statuses (status/entity-active-statuses entity)]
-    (core/reduce (fn [row s]
-              (if (>= row (:h r)) row
-                (let [colors (get status-bar-colors (:stype s)
-                               {:fill [120 120 120] :empty [30 30 30]})
-                      max-ttl (:max-ttl s)
-                      ttl (:ttl s)]
-                  (ui/bar r row (str " " (:name s))
-                          ttl max-ttl
-                          (:fill colors) (:empty colors) (:color s))
-                  (inc row))))
-            row statuses)))
+;; Every HP bar's colours; the empty part darker than it was (Matt,
+;; 2026-11-29), so the HP left stands out.
+(def ^:private hp-fill [140 30 30])
+(def ^:private hp-empty [28 8 8])
+
+;; Status chips (Matt's pick, sidebar-status-mock E, 2026-11-29): a status's
+;; bar shrinks to a chip, and the chips share their rows. They fill down each
+;; column, then across, and the columns split the width evenly, so a label is
+;; the full name where it fits, else 4 letters, else 3. You keep 2 rows (up to
+;; 8 chips) so the enemy list starts on a fixed row; past 8, the last chip
+;; reads "+N". An enemy keeps 1 row and grows a row per 4.
+(def ^:private chip-gap 1)
+(def ^:private chips-per-row 4)
+(def ^:private status-short {:webbed "web"})
+
+(defn- chip-label [s w]
+  (let [nm (:name s)
+        short (get status-short (:stype s) (subs nm 0 (min 4 (count nm))))]
+    (cond (<= (inc (count nm)) w) nm
+          (<= (inc (count short)) w) short
+          :else (subs nm 0 (min 3 (count nm))))))
+
+(defn render-status-chips
+  "Status chips for `entity` from `row`, in at least `rows-kept` rows, all
+   blanked where no chip lands. `max-rows`, when given, caps the rows and the
+   last chip stands for the rest. Returns the next row."
+  [r row entity rows-kept max-rows]
+  (let [all (vec (status/entity-active-statuses entity))
+        n (count all)
+        cap (when max-rows (* max-rows chips-per-row))
+        items (if (and cap (> n cap))
+                (conj (subvec all 0 (dec cap)) {:more (- n (dec cap))})
+                all)
+        n (count items)
+        rows (max rows-kept (quot (+ n (dec chips-per-row)) chips-per-row))
+        cols (max 1 (quot (+ n (dec rows)) rows))
+        cw (quot (- (:w r) (* chip-gap (dec cols))) cols)
+        blank (fn [x y w] (when (pos? w) (ui/write-at r x y (apply str (repeat w " ")) ui/bg ui/bg)))]
+    (dotimes [y rows]
+      (let [ry (+ row y)]
+        (when (< ry (:h r))
+          (dotimes [j cols]
+            (let [x (* j (+ cw chip-gap))
+                  w (if (= j (dec cols)) (- (:w r) x) cw)
+                  i (+ (* j rows) y)
+                  it (get items i)]
+              (cond
+                (nil? it) (blank x ry w)
+                (:more it) (ui/write-at r x ry (let [t (str " +" (:more it))]
+                                                 (str t (apply str (repeat (max 0 (- w (count t))) " "))))
+                                        [170 160 140] [30 28 24])
+                :else (let [colors (get status-bar-colors (:stype it)
+                                        {:fill [120 120 120] :empty [30 30 30]})]
+                        (ui/bar (assoc r :x (+ (:x r) x) :w w) ry (str " " (chip-label it w))
+                                (:ttl it) (:max-ttl it)
+                                (:fill colors) (:empty colors) (:color it))))
+              (when (< j (dec cols)) (blank (+ x cw) ry chip-gap)))))))
+    (+ row rows)))
 
 (defn render-creature-entry
   "Render a creature entry at row. Returns next row."
@@ -551,8 +594,8 @@
       (let [row (inc row)]
         (ui/bar r row (str " " chp "/" cmhp)
                 chp cmhp
-                [140 30 30] [40 12 12] [180 150 130])
-        (render-status-bars r (inc row) c)))))
+                hp-fill hp-empty [180 150 130])
+        (render-status-chips r (inc row) c 1 nil)))))
 
 ;; What the sidebar last drew, as the values it reads. Every turn calls
 ;; render-sidebar, but most turns change nothing in it, and a clear-and-redraw
@@ -582,6 +625,7 @@
                        (status/entity-active-statuses e)])]
     [r (:body player) (status/entity-active-statuses player)
      (ent/get-weapon world :player) (ent/get-armor world :player)
+     (ent/get-ring world :player)
      (:gold world) (:depth world) (:seed-input world)
      (mapv shown creatures)]))
 
@@ -595,8 +639,6 @@
 (def hp-ghost-go-ms 150)
 (def ^:private hp-flash-color [188 75 68])
 (def ^:private hp-ghost-color [88 22 22])
-(def ^:private hp-fill [140 30 30])
-(def ^:private hp-empty [40 12 12])
 (def ^:private hp-text [220 180 160])
 (defn- hp-ghost-hold
   "ms the lost chunk holds: 100 plus 15 per bar cell it covers, at most 350."
@@ -727,16 +769,19 @@
       ;; player status bars — dynamic zone between core stats and equipment, so
       ;; transient effects (frozen/poison/…) don't shove the always-present
       ;; HP/Str lines around every tick.
-      (reset! row (render-status-bars r @row player))
+      (reset! row (render-status-chips r @row player 2 2))
       (ui/write-line r @row (str " " wep-name " (" dmg-str ")") [160 160 180] ui/bg)
       (swap! row inc)
       (ui/write-line r @row (str " " arm-name) [140 130 110] ui/bg)
       (swap! row inc)
-      ;; gold
+      (let [ring (ent/get-ring world :player)]
+        (ui/write-line r @row (str " " (if ring (or (:item-name ring) "ring") "no ring"))
+                       (if ring [170 150 190] [90 85 80]) ui/bg))
+      (swap! row inc)
+      ;; gold: the row is kept before the first coin, so nothing below moves
       (let [gold (or (:gold world) 0)]
-        (when (> gold 0)
-          (ui/write-line r @row (str " Gold " gold) [255 220 50] ui/bg)
-          (swap! row inc)))
+        (ui/write-line r @row (if (> gold 0) (str " Gold " gold) "") [255 220 50] ui/bg)
+        (swap! row inc))
       ;; depth
       (ui/write-line r @row (str " Depth " (:depth world)) [100 100 100] ui/bg)
       (swap! row inc)
@@ -747,8 +792,12 @@
       (ui/write-line r @row (apply str (repeat (:w r) "-")) [40 40 40] ui/bg)
       (swap! row inc)
       ;; visible creatures
-      (doseq [c creatures]
+      ;; a blank row between enemies (Matt, 2026-11-29), none after the last
+      (doseq [[i c] (map-indexed vector creatures)]
         (when (< @row (:h r))
+          (when (pos? i)
+            (ui/write-line r @row "" ui/bg ui/bg)
+            (swap! row inc))
           (let [next-row (render-creature-entry r @row c)]
             (reset! row (or next-row (+ @row 2))))))
       (ui/clear-rows r @row))))))))
