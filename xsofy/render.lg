@@ -680,8 +680,9 @@
   (and (:at g) (>= now (+ (:at g) hp-flash-ms (:hold g) hp-ghost-go-ms))))
 
 ;; --- Enemy HP bars (Matt, 2026-11-30): a hit flashes and leaves a lost chunk
-;; like yours; the killing blow flashes, the entry reads "slain" in grey, then
-;; fades out and the list closes up (enemy-hp-mock F). Render-side only.
+;; like yours; the killing blow flashes, the bar turns grey at 0/max, then the
+;; entry fades out and the list closes up (enemy-hp-mock F, with 0/max for
+;; "slain"). Render-side only.
 (def slain-ms 500)
 (def slain-fade-ms 300)
 (def ^:private enemy-hp (atom {}))       ; id -> {:shown hp :ghost g}
@@ -728,8 +729,8 @@
           (sort-by :index (vals @slain))))
 
 (defn- render-slain-entry
-  "A slain enemy's entry: the flash at its last HP, then \"slain\" in grey,
-   then fading. Takes the rows a status-less enemy does. Returns the next row."
+  "A slain enemy's entry: the flash at its last HP, then its bar grey at
+   0/max (Matt, 2026-11-30), then fading. Takes the rows a status-less enemy does. Returns the next row."
   [r row {:keys [entry from at]} now]
   (let [age (if at (- now at) -1)
         max-hp (or (get-in entry [:body :max-hp]) 1)
@@ -745,7 +746,7 @@
                     (if (neg? age) hp-fill hp-flash-color) hp-empty
                     (if (neg? age) [180 150 130] [255 240 230])))
         (do (ui/write-line r row (str " " glyph " " cname) (dim [120 112 104]) ui/bg)
-            (ui/write-line r (inc row) " slain" (dim [110 100 92]) (dim [20 18 17]))))
+            (ui/write-line r (inc row) (str " 0/" max-hp) (dim [110 100 92]) (dim [20 18 17]))))
       (ui/write-line r (+ row 2) "" ui/bg ui/bg)
       (+ row 3))))
 
