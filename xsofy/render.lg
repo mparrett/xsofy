@@ -578,7 +578,10 @@
   (min 350 (+ 100 (* 15 cells))))
 
 (def ^:private hp-shown (atom nil))
-;; {:from :to :at :hold}; nil when no chunk is up
+;; {:from :to :at :hold}; nil when no chunk is up. :at stays nil until the
+;; first tick after the turn: the turn draws the bar as it was, then plays its
+;; animations (a dragon's shot blocks ~180 ms), and the flash should come as
+;; the blow lands, not sit on screen through the shot.
 (def ^:private hp-ghost (atom nil))
 ;; where the HP bars are drawn, {panel-key [panel-rect bar-rect row]}, so a
 ;; tick can redraw just them
@@ -595,20 +598,26 @@
       (or (> hp prev) (<= hp 0)) (reset! hp-ghost nil)
       :else
       (let [g @hp-ghost
-            up? (and g (< (- now (:at g)) (+ hp-flash-ms (:hold g) hp-ghost-go-ms)))
+            up? (and g (or (nil? (:at g))
+                           (< (- now (:at g)) (+ hp-flash-ms (:hold g) hp-ghost-go-ms))))
             from (if up? (max (:from g) prev) prev)
             cells (* ui/sidebar-width (/ (float (- from hp)) (float (max 1 max-hp))))]
-        (reset! hp-ghost {:from from :to hp :at now :hold (hp-ghost-hold cells)})))))
+        (reset! hp-ghost {:from from :to hp :at nil :hold (hp-ghost-hold cells)})))))
 
 (defn- draw-hp-bar!
   "The HP bar at row `row` of `r`, flashing or with its lost chunk as due."
   [r row hp max-hp now]
   (let [g @hp-ghost
-        age (when g (- now (:at g)))]
-    (if (and g (< age hp-flash-ms))
+        age (when (and g (:at g)) (- now (:at g)))]
+    (cond
+      ;; not landed yet: the bar as it was before the blow
+      (and g (nil? age))
+      (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp hp-fill hp-empty hp-text)
+      (and g (< age hp-flash-ms))
       ;; the flash: the bar as it was before the hit, brightened
       (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp
               hp-flash-color hp-empty [255 240 230])
+      :else
       (let [u (when g (- age hp-flash-ms (:hold g)))
             k (cond (nil? g) 0.0
                     (<= u 0) 1.0
@@ -626,8 +635,10 @@
   "Redraw just the HP bars for the chunk's flash, hold and fade; once it has
    gone, draw them clean and stop."
   [world]
-  (when-let [g @hp-ghost]
+  (when-let [g0 @hp-ghost]
     (let [now (ui/millis)
+          ;; the first tick after the turn: the blow lands now
+          g (if (:at g0) g0 (swap! hp-ghost assoc :at now))
           player (get-in world [:entities :player])
           [tw th] (or (term/size) [0 0])
           lay (ui/layout tw th)]
