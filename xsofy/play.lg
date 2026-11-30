@@ -118,6 +118,7 @@
                   sz (term/size)]
               ;; the HP bar's lost chunk runs on the wall clock, between turns
               (when (render/hp-bar-animating?) (render/animate-hp-bar! world))
+              (when (render/log-line-due?) (render/release-log-line! world))
               (cond
                 ak (play-advance st world ak)
                 (or (:redraw? st) (and sz (not= sz (:size st))))

@@ -950,9 +950,44 @@
             :when (< i (:w r))]
       (ui/write-at r i y ch c bgc))))
 
+;; A log line held back for a moment after the log first shows (Matt,
+;; 2026-11-29: the quest line "You must retrieve..." came in with the gate
+;; line, too soon). Cosmetic and on the wall clock: the line is in the world's
+;; log from the start, only the drawing waits.
+(def quest-line-delay-ms 900)
+(declare render-log)
+(def ^:private log-held (atom nil))
+
+(defn hold-log-line!
+  "Keep `text`, the newest log line, off screen until `ms` after the log is
+   first drawn."
+  [text ms]
+  (reset! log-held {:text text :ms ms :until nil}))
+
+(defn- held-line? [log]
+  (when-let [h @log-held]
+    (cond
+      ;; something newer was logged: the hold is moot
+      (not= (peek log) (:text h)) (do (reset! log-held nil) false)
+      (nil? (:until h)) (do (swap! log-held assoc :until (+ (ui/millis) (:ms h))) true)
+      :else (< (ui/millis) (:until h)))))
+
+(defn log-line-due?
+  "True once a held log line's moment has come."
+  []
+  (when-let [h @log-held] (and (:until h) (>= (ui/millis) (:until h)))))
+
+(defn release-log-line!
+  "Drop the hold and redraw the log with the line in it."
+  [world]
+  (reset! log-held nil)
+  (let [[tw th] (or (term/size) [0 0])]
+    (sfx/with-frame (render-log world (:log (ui/layout tw th))))))
+
 (defn render-log [world r]
   (when r
     (let [log (vec (or (:log world) []))
+          log (if (held-line? log) (pop log) log)
           n (:h r)
           ;; n entries always cover n rows; wrapping only makes them longer
           recent (if (> (count log) n) (subvec log (- (count log) n)) log)
