@@ -752,3 +752,14 @@
     (testing "no HP lost: no flash, the sound plays at once"
       (is (seq (flash? (hit 10))))
       (is (not-any? true? (flash? (hit 10)))))))
+
+(deftest a-runestone-picks-one-of-three-dark-runs
+  (let [takes (set (for [s (range 40)]
+                     (set (map :shot (sfx/for-event {:kind :pickup :item :runestone :dist 0} s)))))]
+    (testing "S298, S300 (its hum under it) and E009, chosen by the seed"
+      (is (= #{#{:rune-wob} #{:rune-dark :rune-hum} #{:rune-crushed}} takes))))
+  (testing "seven notes rising, slipping back a step"
+    (is (= [72 75 77 75 79 82 87]
+           (map :note (remove #(= :rune-hum (:shot %)) (sfx/for-event {:kind :pickup :item :runestone :dist 0} 5))))))
+  (testing "anything else still plucks"
+    (is (= #{:pluck} (set (map :shot (sfx/for-event {:kind :pickup :dist 0} 5)))))))
