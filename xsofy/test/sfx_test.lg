@@ -740,3 +740,15 @@
       (is (<= (/ (count chirps) 4) 12)))
     (testing "quieter than S272's near chirp at the board's level (0.4 x 0.18)"
       (is (every? #(< (:gain %) (* 0.4 0.18)) chirps)))))
+
+(deftest a-blow-that-costs-hp-is-held-for-the-flash
+  (let [w0 {:turn 3 :depth 1 :entities {:player {:pos [5 5] :body {:hp 10 :max-hp 10}}}}
+        hit (fn [hp] (assoc-in (assoc w0 :sfx [{:kind :hit-taken :severity 0.5 :flight-ms 100}])
+                               [:entities :player :body :hp] hp))
+        flash? (fn [w] (map :on-flash (filter #(#{:thud :hit-click} (:shot %)) (:triggers (sfx/audio-frame w w0)))))]
+    (testing "HP went down: the bar flashes, the sound waits for it"
+      (is (seq (flash? (hit 7))))
+      (is (every? true? (flash? (hit 7)))))
+    (testing "no HP lost: no flash, the sound plays at once"
+      (is (seq (flash? (hit 10))))
+      (is (not-any? true? (flash? (hit 10)))))))

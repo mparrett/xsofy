@@ -1169,11 +1169,17 @@
       (mapv #(update % :delay-ms (fnil + 0) ms) trs))
     trs))
 
+(def ^:private damage-kinds
+  "Events whose sounds are your HP going down: they wait for the HP bar's
+   flash (xsofy.audio/hp-flash!), so the blow is heard when it is seen."
+  #{:hit-taken :status-tick})
+
 (defn for-events
   "The turn's event list -> one flat trigger vector. `salt` names the turn."
   [world salt evs]
   (vec (mapcat (fn [i ev] (let [seed (shot-seed world salt i)]
-                            (after-you ev seed (for-event ev seed))))
+                            (cond->> (after-you ev seed (for-event ev seed))
+                              (damage-kinds (:kind ev)) (map #(assoc % :on-flash true)))))
                (range (count evs)) evs)))
 
 ;; ---- the per-turn frame ----
@@ -1292,4 +1298,7 @@
      :seed           (music/music-seed new-world)
      :depth          (or (:depth new-world) 1)
      :tension-target (music/tension-target new-world)
-     :triggers       (for-events new-world salt evs)}))
+     ;; Only a turn that cost HP flashes the bar; a blow that did nothing
+     ;; plays at once.
+     :triggers       (cond->> (for-events new-world salt evs)
+                       (not (and hp prev-hp (< hp prev-hp))) (mapv #(dissoc % :on-flash)))}))

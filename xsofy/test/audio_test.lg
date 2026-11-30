@@ -83,3 +83,12 @@
 
 (deftest a-turns-sounds-carry-the-group-your-death-cuts
   (is (= [:turn :descent] (map :group (#'audio/turn-group [{:shot :hit} {:shot :run :group :descent}])))))
+
+(deftest damage-you-take-waits-for-the-hp-flash
+  (let [[now held] (audio/flash-split [{:shot :step :delay-ms 0}
+                                       {:shot :thud :delay-ms 150 :on-flash true}
+                                       {:shot :hit-click :delay-ms 180 :on-flash true}])]
+    (is (= [:step] (map :shot now)))
+    (testing "held from the flash: the flight is spent, offsets kept"
+      (is (= [0 30] (map :delay-ms held)))
+      (is (not-any? :on-flash held)))))
