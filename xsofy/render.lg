@@ -742,8 +742,12 @@
 
 (defn render-topbar [world r]
   (when r
-    (ui/clear-rect r)
-    (when-let [player (get-in world [:entities :player])]
+    ;; drawn in place, the rest of the row blanked after, never cleared
+    ;; first (see ui/clear-rows); through ui/write-at, so the death flicker
+    ;; can redraw the badges too
+    (if-not (get-in world [:entities :player])
+      (ui/clear-rect r)
+    (let [player (get-in world [:entities :player])]
       (let [hp     (or (get-in player [:body :hp]) 0)
             max-hp (or (get-in player [:body :max-hp]) 1)
             ;; HP bar: same width + palette the sidebar uses, left-aligned.
@@ -754,35 +758,35 @@
         (draw-hp-bar! hp-rect 0 hp max-hp (ui/millis))
         ;; Badges, then depth, flowed left→right after the HP bar. Each badge
         ;; is clipped out (not truncated) if it won't fit whole.
+        ;; columns here are relative to r, as ui/write-at takes them
         (let [statuses (status/entity-active-statuses player)
               gap 1
-              y (:y r)
-              right (+ (:x r) (:w r))]
-          (loop [col (+ (:x r) hp-w gap) ss statuses]
+              w (:w r)
+              blank (fn [from to] (when (< from to)
+                                    (ui/write-at r from 0 (apply str (repeat (- to from) " ")) ui/bg ui/bg)))]
+          (loop [col hp-w ss statuses]
             (if (seq ss)
               (let [st  (first ss)
                     txt (topbar-badge-text st)
-                    w   (count txt)]
-                (if (<= (+ col w) right)
-                  (let [[fr fg fb] (:color st)
-                        [br bg bb] (or (get-in status/status-defs [(:stype st) :bg]) [30 30 30])]
-                    (term/move-cursor col y)
-                    (term/set-fg fr fg fb)
-                    (term/set-bg br bg bb)
-                    (term/write txt)
-                    (recur (+ col w gap) (rest ss)))
+                    bw  (count txt)]
+                (if (<= (+ col gap bw) w)
+                  (do (blank col (+ col gap))
+                      (ui/write-at r (+ col gap) 0 txt (:color st)
+                                   (or (get-in status/status-defs [(:stype st) :bg]) [30 30 30]))
+                      (recur (+ col gap bw) (rest ss)))
                   ;; This badge is clipped whole; later badges won't fit either.
                   ;; Stop advancing so the depth tag can still use the space the
                   ;; badge couldn't — a shorter "D1" may fit where "poi" didn't.
                   (recur col nil)))
-              ;; depth tag after the badges (or after the first clipped badge)
-              (let [dtxt (str "D" (:depth world))]
-                (when (<= (+ col (count dtxt)) right)
-                  (let [[br bg bb] ui/bg]
-                    (term/move-cursor col y)
-                    (term/set-fg 120 120 120)
-                    (term/set-bg br bg bb)
-                    (term/write dtxt)))))))))))
+              ;; depth tag after the badges (or after the first clipped badge),
+              ;; then blank to the row's end
+              (let [dtxt (str "D" (:depth world))
+                    end (if (<= (+ col gap (count dtxt)) w)
+                          (do (blank col (+ col gap))
+                              (ui/write-at r (+ col gap) 0 dtxt [120 120 120] ui/bg)
+                              (+ col gap (count dtxt)))
+                          col)]
+                (blank end w))))))))))
 
 ;; --- Log Panel ---
 
