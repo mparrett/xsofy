@@ -93,28 +93,65 @@
 ;; Each cell: full-color if completely filled, blended if partial, empty-color if empty.
 ;; Text is overlaid on top.
 
-(defn bar [r y text current maximum fill-color empty-color text-color]
+;; Left-aligned blocks by eighths of a cell, index n = n/8 filled.
+(def ^:private eighths ["" "▏" "▎" "▍" "▌" "▋" "▊" "▉"])
+
+(defn- clamp01 [x] (max 0.0 (min 1.0 x)))
+
+(defn bar
+  "A bar of `current` out of `maximum` across row `y` of `r`, labelled `text`.
+   The cell where the fill ends is split by an eighth-block glyph (Matt,
+   2026-11-29: crisp, not the blended colour it used to be); a cell holding a
+   letter of the label keeps the blend, since a cell can't show both.
+
+   `ghost`, optional: {:from v :k k :color c}, a chunk from `current` up to
+   `from` drawn in `c` at strength `k` (0..1) over the empty colour, for the
+   HP you just lost (see render/hp-ghost)."
+  ([r y text current maximum fill-color empty-color text-color]
+   (bar r y text current maximum fill-color empty-color text-color nil))
+  ([r y text current maximum fill-color empty-color text-color ghost]
   (when (and (>= y 0) (< y (:h r)) (> (:w r) 0))
     (let [w (:w r)
           current (or current 0)
           maximum (or maximum 1)
-          ratio (if (> maximum 0) (/ (float current) (float maximum)) 0.0)
-          fill-pixels (* ratio w)
+          per (fn [v] (if (> maximum 0) (* w (/ (float v) (float maximum))) 0.0))
+          fill-pixels (per current)
+          gk (if ghost (:k ghost) 0.0)
+          ghost-pixels (if ghost (per (:from ghost)) 0.0)
+          ghost-color (if ghost (lerp-color empty-color (:color ghost) gk) empty-color)
           text (if (> (count text) w) (subs text 0 w) text)
           text-padded (str text (apply str (repeat (- w (count text)) " ")))]
       (dotimes [i w]
         (let [ch (str (nth text-padded i))
-              ;; how much of this cell is filled (0.0 to 1.0)
-              cell-fill (cond
-                          (< i (int fill-pixels)) 1.0
-                          (< i (+ (int fill-pixels) 1)) (- fill-pixels (int fill-pixels))
-                          :else 0.0)
-              cell-bg (lerp-color empty-color fill-color cell-fill)]
+              ;; how much of this cell is fill, and how far the ghost reaches in it
+              f (clamp01 (- fill-pixels i))
+              g-end (clamp01 (- ghost-pixels i))
+              g-share (if (pos? gk) (max 0.0 (- g-end f)) 0.0)
+              blend (mapv (fn [a b c] (int (+ a (* (- b a) f) (* (- c a) g-share))))
+                          empty-color fill-color ghost-color)
+              n-of (fn [x] (int (+ 0.5 (* x 8.0))))
+              [ch fg bg]
+              (cond
+                (not= ch " ") [ch text-color blend]
+                ;; the fill's edge: fill on the left, ghost or empty on the right
+                (and (> f 0.0) (< f 1.0))
+                (let [n (n-of f)
+                      right (if (and (pos? gk) (> g-end f)) ghost-color empty-color)]
+                  (cond (>= n 8) [" " text-color fill-color]
+                        (pos? n) [(nth eighths n) fill-color right]
+                        :else [" " text-color right]))
+                ;; the ghost's own edge, past the fill
+                (and (zero? f) (pos? gk) (> g-end 0.0) (< g-end 1.0))
+                (let [n (n-of g-end)]
+                  (cond (>= n 8) [" " text-color ghost-color]
+                        (pos? n) [(nth eighths n) ghost-color empty-color]
+                        :else [" " text-color empty-color]))
+                :else [ch text-color blend])]
           (term/move-cursor (+ (:x r) i) (+ (:y r) y))
-          (apply-fg text-color)
-          (apply-bg cell-bg)
+          (apply-fg fg)
+          (apply-bg bg)
           (term/write ch)
-          (remember! (+ (:x r) i) (+ (:y r) y) ch text-color cell-bg))))))
+          (remember! (+ (:x r) i) (+ (:y r) y) ch fg bg)))))))
 
 ;; --- Panels ---
 ;; A panel is a box drawn over the game rather than in place of it, sized to
