@@ -576,6 +576,7 @@
               (when (< j (dec cols)) (blank (+ x cw) ry chip-gap)))))))
     (+ row rows)))
 
+(declare draw-ghost-bar! enemy-hp)
 (defn render-creature-entry
   "Render a creature entry at row. Returns next row."
   [r row c]
@@ -592,9 +593,8 @@
     (when (< (+ row 1) (:h r))
       (ui/write-line r row (str " " glyph " " cname ally-tag) color ui/bg)
       (let [row (inc row)]
-        (ui/bar r row (str " " chp "/" cmhp)
-                chp cmhp
-                hp-fill hp-empty [180 150 130])
+        (draw-ghost-bar! r row chp cmhp (get-in @enemy-hp [eid :ghost]) (ui/millis)
+                         #(str " " % "/" cmhp) [180 150 130])
         (render-status-chips r (inc row) c 1 nil)))))
 
 ;; What the sidebar last drew, as the values it reads. Every turn calls
@@ -655,43 +655,148 @@
 ;; tick can redraw just them
 (def ^:private hp-bars (atom {}))
 
+(defn- next-ghost
+  "The lost chunk `g` once the drawn HP goes from `prev` to `hp`: started,
+   grown (a hit while it's up), dropped (healed, or dead), or as it was."
+  [g prev hp max-hp now]
+  (cond
+    (or (nil? prev) (= hp prev)) g
+    (or (> hp prev) (<= hp 0)) nil
+    :else
+    (let [up? (and g (or (nil? (:at g))
+                         (< (- now (:at g)) (+ hp-flash-ms (:hold g) hp-ghost-go-ms))))
+          from (if up? (max (:from g) prev) prev)
+          cells (* ui/sidebar-width (/ (float (- from hp)) (float (max 1 max-hp))))]
+      {:from from :to hp :at nil :hold (hp-ghost-hold cells)})))
+
 (defn- note-hp!
   "Start, grow or drop the lost chunk as the drawn HP changes."
   [hp max-hp]
-  (let [prev @hp-shown
-        now (ui/millis)]
+  (let [prev @hp-shown]
     (reset! hp-shown hp)
-    (cond
-      (or (nil? prev) (= hp prev)) nil
-      (or (> hp prev) (<= hp 0)) (reset! hp-ghost nil)
-      :else
-      (let [g @hp-ghost
-            up? (and g (or (nil? (:at g))
-                           (< (- now (:at g)) (+ hp-flash-ms (:hold g) hp-ghost-go-ms))))
-            from (if up? (max (:from g) prev) prev)
-            cells (* ui/sidebar-width (/ (float (- from hp)) (float (max 1 max-hp))))]
-        (reset! hp-ghost {:from from :to hp :at nil :hold (hp-ghost-hold cells)})))))
+    (reset! hp-ghost (next-ghost @hp-ghost prev hp max-hp (ui/millis)))))
 
-(defn- draw-hp-bar!
-  "The HP bar at row `row` of `r`, flashing or with its lost chunk as due."
-  [r row hp max-hp now]
-  (let [g @hp-ghost
-        age (when (and g (:at g)) (- now (:at g)))]
+(defn- draw-ghost-bar!
+  "An HP bar at row `row` of `r` with lost chunk `g`, flashing or fading as
+   due; `label` makes its text from an HP value."
+  [r row hp max-hp g now label text-color]
+  (let [age (when (and g (:at g)) (- now (:at g)))]
     (cond
       ;; not landed yet: the bar as it was before the blow
       (and g (nil? age))
-      (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp hp-fill hp-empty hp-text)
+      (ui/bar r row (label (:from g)) (:from g) max-hp hp-fill hp-empty text-color)
       (and g (< age hp-flash-ms))
       ;; the flash: the bar as it was before the hit, brightened
-      (ui/bar r row (str " HP " (:from g) "/" max-hp) (:from g) max-hp
+      (ui/bar r row (label (:from g)) (:from g) max-hp
               hp-flash-color hp-empty [255 240 230])
       :else
       (let [u (when g (- age hp-flash-ms (:hold g)))
             k (cond (nil? g) 0.0
                     (<= u 0) 1.0
                     :else (max 0.0 (- 1.0 (/ (float u) hp-ghost-go-ms))))]
-        (ui/bar r row (str " HP " hp "/" max-hp) hp max-hp hp-fill hp-empty hp-text
+        (ui/bar r row (label hp) hp max-hp hp-fill hp-empty text-color
                 (when (pos? k) {:from (:from g) :k k :color hp-ghost-color}))))))
+
+(defn- draw-hp-bar!
+  "Your HP bar at row `row` of `r`, flashing or with its lost chunk as due."
+  [r row hp max-hp now]
+  (draw-ghost-bar! r row hp max-hp @hp-ghost now #(str " HP " % "/" max-hp) hp-text))
+
+(defn- ghost-done? [g now]
+  (and (:at g) (>= now (+ (:at g) hp-flash-ms (:hold g) hp-ghost-go-ms))))
+
+;; --- Enemy HP bars (Matt, 2026-11-30): a hit flashes and leaves a lost chunk
+;; like yours; the killing blow flashes, the entry reads "slain" in grey, then
+;; fades out and the list closes up (enemy-hp-mock F). Render-side only.
+(def slain-ms 500)
+(def slain-fade-ms 300)
+(def ^:private enemy-hp (atom {}))       ; id -> {:shown hp :ghost g}
+(def ^:private slain (atom {}))          ; id -> {:entry c :index i :from hp :at ms}
+(def ^:private sidebar-shown (atom nil)) ; {:depth :seed :creatures} as last drawn
+
+(defn- note-enemy-hp!
+  "Track each listed enemy's drawn HP and lost chunk; forget the rest."
+  [creatures now]
+  (swap! enemy-hp
+         (fn [m]
+           (into {} (for [c creatures
+                          :let [id (:id c)
+                                hp (or (get-in c [:body :hp]) 0)
+                                {:keys [shown ghost]} (get m id)]]
+                      [id {:shown hp
+                           :ghost (next-ghost ghost shown hp (or (get-in c [:body :max-hp]) 1) now)}])))))
+
+(defn- note-slain!
+  "Enemies the sidebar listed last time that are gone from the world died:
+   keep each, where it stood, for its exit. A floor change or a new run isn't
+   a death, so it starts the list afresh."
+  [world creatures]
+  (let [prev @sidebar-shown
+        same-floor? (and prev (= (:depth prev) (:depth world)) (= (:seed prev) (:seed-input world)))]
+    (if-not same-floor?
+      (reset! slain {})
+      (let [live (set (map :id creatures))]
+        (doseq [[i c] (map-indexed vector (:creatures prev))
+                :let [id (:id c)]
+                :when (and (not (live id)) (nil? (get-in world [:entities id]))
+                           (not (contains? @slain id)))]
+          (swap! slain assoc id {:entry c :index i :at nil
+                                 :from (or (get-in @enemy-hp [id :shown]) (get-in c [:body :hp]) 0)}))))
+    (reset! sidebar-shown {:depth (:depth world) :seed (:seed-input world) :creatures creatures})))
+
+(defn- with-slain
+  "The enemy list with the slain put back where they stood."
+  [creatures]
+  (reduce (fn [v s]
+            (let [i (min (:index s) (count v))]
+              (into (conj (subvec v 0 i) {:slain s}) (subvec v i))))
+          (vec creatures)
+          (sort-by :index (vals @slain))))
+
+(defn- render-slain-entry
+  "A slain enemy's entry: the flash at its last HP, then \"slain\" in grey,
+   then fading. Takes the rows a status-less enemy does. Returns the next row."
+  [r row {:keys [entry from at]} now]
+  (let [age (if at (- now at) -1)
+        max-hp (or (get-in entry [:body :max-hp]) 1)
+        glyph (or (get-in entry [:visual :glyph]) "?")
+        cname (if-let [t (:template entry)] (name t) "???")
+        k (min 1.0 (max 0.0 (/ (float (- age hp-flash-ms slain-ms)) slain-fade-ms)))
+        dim (fn [c] (ui/lerp-color c ui/bg k))]
+    (when (< (+ row 1) (:h r))
+      (if (< age hp-flash-ms)
+        (do (ui/write-line r row (str " " glyph " " cname)
+                           (or (get-in entry [:visual :color]) [200 60 60]) ui/bg)
+            (ui/bar r (inc row) (str " " from "/" max-hp) from max-hp
+                    (if (neg? age) hp-fill hp-flash-color) hp-empty
+                    (if (neg? age) [180 150 130] [255 240 230])))
+        (do (ui/write-line r row (str " " glyph " " cname) (dim [120 112 104]) ui/bg)
+            (ui/write-line r (inc row) " slain" (dim [110 100 92]) (dim [20 18 17]))))
+      (ui/write-line r (+ row 2) "" ui/bg ui/bg)
+      (+ row 3))))
+
+(defn enemy-bars-animating?
+  "An enemy's lost chunk or slain entry is still playing."
+  []
+  (or (seq @slain) (some (comp some? :ghost) (vals @enemy-hp))))
+
+(declare render-sidebar)
+(defn animate-enemy-bars!
+  "Land, run and end the enemies' chunks and slain entries, redrawing the
+   sidebar in place."
+  [world]
+  (let [now (ui/millis)
+        land (fn [x] (if (and x (nil? (:at x))) (assoc x :at now) x))]
+    (swap! enemy-hp update-vals
+           (fn [e] (let [g (land (:ghost e))] (assoc e :ghost (when-not (ghost-done? g now) g)))))
+    (swap! slain (fn [m] (into {} (for [[id s] m
+                                        :let [s (land s)]
+                                        :when (< (- now (:at s)) (+ hp-flash-ms slain-ms slain-fade-ms))]
+                                    [id s]))))
+    (reset! sidebar-drawn nil)
+    (let [[tw th] (or (term/size) [0 0])]
+      (when-let [r (:sidebar (ui/layout tw th))]
+        (sfx/with-frame (render-sidebar world r))))))
 
 (defn hp-bar-animating?
   "A lost chunk is still on the HP bar: the play loop's tick should call
@@ -797,14 +902,18 @@
       ;; separator
       (ui/write-line r @row (str "+" (apply str (repeat (- (:w r) 2) "-")) "+") [40 40 40] ui/bg)
       (swap! row inc)
-      ;; visible creatures
+      ;; visible creatures, and the just-slain where they stood
+      (note-enemy-hp! creatures (ui/millis))
+      (note-slain! world creatures)
       ;; a blank row between enemies (Matt, 2026-11-29), none after the last
-      (doseq [[i c] (map-indexed vector creatures)]
+      (doseq [[i c] (map-indexed vector (with-slain creatures))]
         (when (< @row (:h r))
           (when (pos? i)
             (ui/write-line r @row "" ui/bg ui/bg)
             (swap! row inc))
-          (let [next-row (render-creature-entry r @row c)]
+          (let [next-row (if-let [s (:slain c)]
+                           (render-slain-entry r @row s (ui/millis))
+                           (render-creature-entry r @row c))]
             (reset! row (or next-row (+ @row 2))))))
       (ui/clear-rows r @row))))))))
 
