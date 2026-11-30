@@ -364,6 +364,43 @@
   [trs]
   (mapv #(update % :group (fn [g] (or g :turn))) trs))
 
+(def flash-fallback-ms
+  "How long after the turn held damage sounds wait for the HP bar's flash
+   before playing anyway (a flash can be skipped: a resize, a death), past
+   their own flight."
+  300)
+
+(defn flash-split
+  "A turn's shots -> [play-now held]. Held are the shots of damage you took
+   (:on-flash, xsofy.sfx), rebased to start at 0: they play when the bar
+   flashes, which is after any projectile has landed, so their flight delay
+   is already spent."
+  [trs]
+  (let [held (filterv :on-flash trs)
+        at0  (if (seq held) (reduce min (map #(get % :delay-ms 0) held)) 0)]
+    [(filterv (complement :on-flash) trs)
+     (mapv #(-> % (dissoc :on-flash) (update :delay-ms (fn [d] (- (or d 0) at0)))) held)]))
+
+(defn hp-flash!
+  "The HP bar's flash has started (called from xsofy.render): play the
+   damage sounds held for it."
+  []
+  (when-let [{:keys [trs]} (:flash-pending @state)]
+    (swap! state dissoc :flash-pending)
+    (call :trigger trs)))
+
+(defn- hold-for-flash!
+  "Hold `held` for hp-flash!, or play it after flash-fallback-ms past its
+   flight if no flash comes. A later turn's hold replaces this one's
+   fallback, by generation."
+  [held flight-ms]
+  (let [g (inc (or (get-in @state [:flash-pending :gen]) 0))]
+    (some-> (:flash-pending @state) :trs (#(call :trigger %)))
+    (swap! state assoc :flash-pending {:trs held :gen g})
+    (go (<!! (timeout (+ flight-ms flash-fallback-ms)))
+        (when (= g (get-in @state [:flash-pending :gen]))
+          (hp-flash!)))))
+
 (defn turn!
   "Play one turn's frame (xsofy.sfx/audio-frame): advance the envelope,
    restage the mood if it moved audibly, and fire the turn's one-shots."
@@ -383,7 +420,10 @@
             (duck!)
             (when-let [at (some #(when (= :chirp-land (:shot %)) (:delay-ms %)) trs)]
               (duck-arrival! at)))
-          (call :trigger (turn-group trs)))))))
+          (let [[now held] (flash-split (turn-group trs))]
+            (when (seq now) (call :trigger now))
+            (when (seq held)
+              (hold-for-flash! held (reduce max 0 (keep #(when (:on-flash %) (:delay-ms %)) trs))))))))))
 
 (defn descent-min-ms
   "How long the descending screen should last at least, so the floor does
@@ -491,6 +531,8 @@
   []
   (when (and natives (not (:outro @state)))
     (swap! state assoc :outro true)
+    ;; The killing blow's held sound would land in the silence after death.
+    (swap! state dissoc :flash-pending)
     ;; A pending duck release would bring the floor's bed back over the
     ;; outro; bumping the generation retires it.
     (swap! state update :duck-gen (fnil inc 0))
