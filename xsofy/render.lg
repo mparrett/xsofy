@@ -730,6 +730,9 @@
           arm-net (+ arm-enchant (combat/strength-modifier str_ arm-req))
           def-val (+ (get-in player [:body :armor] 0) arm-def (int (* arm-net 10)))
           row (atom 0)]
+      ;; a blank row of padding above the header (Matt, 2026-11-30, a trial)
+      (ui/write-line r @row "" ui/bg ui/bg)
+      (swap! row inc)
       ;; player header + HP bar
       (ui/write-line r @row " @ You" [255 220 80] ui/bg)
       (swap! row inc)
@@ -763,7 +766,7 @@
       (ui/write-line r @row (str " Seed " (:seed-input world)) [80 80 95] ui/bg)
       (swap! row inc)
       ;; separator
-      (ui/write-line r @row (apply str (repeat (:w r) "-")) [40 40 40] ui/bg)
+      (ui/write-line r @row (str "+" (apply str (repeat (- (:w r) 2) "-")) "+") [40 40 40] ui/bg)
       (swap! row inc)
       ;; visible creatures
       ;; a blank row between enemies (Matt, 2026-11-29), none after the last
