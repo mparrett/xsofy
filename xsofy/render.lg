@@ -705,8 +705,11 @@
   [world]
   (when-let [g0 @hp-ghost]
     (let [now (ui/millis)
-          ;; the first tick after the turn: the blow lands now
-          g (if (:at g0) g0 (swap! hp-ghost assoc :at now))
+          ;; the first tick after the turn: the blow lands now, and the hit's
+          ;; sound with it (audio's hook, resolved so render needs no audio)
+          g (if (:at g0) g0
+                (do (some-> (resolve 'xsofy.audio/hp-flash!) deref (apply []))
+                    (swap! hp-ghost assoc :at now)))
           player (get-in world [:entities :player])
           [tw th] (or (term/size) [0 0])
           lay (ui/layout tw th)]
