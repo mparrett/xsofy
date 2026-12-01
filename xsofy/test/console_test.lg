@@ -96,3 +96,20 @@
       (is (reduced? r1))
       (is (reduced? r2))
       (is (= world (deref r1))))))
+
+;; --- scrollback wrapping ---------------------------------------------------
+
+(deftest long-lines-wrap-to-the-panel-width
+  (let [rows (console/wrap-rows [{:s " let-go dev console — type a command, Enter to run" :k :note}] 24)]
+    (testing "no row is wider than the panel, and none of the text is lost"
+      (is (every? #(<= (count (:s %)) 24) rows))
+      (is (= "let-godevconsole—typeacommand,Entertorun"
+             (str/replace (apply str (map :s rows)) " " ""))))
+    (testing "rows break at spaces, continuations indented past the line's own indent"
+      (is (= [" let-go dev console —" "   type a command, Enter" "   to run"] (map :s rows))))
+    (testing "every row keeps the line's kind"
+      (is (every? #(= :note (:k %)) rows))))
+  (testing "a word wider than the panel is cut, not dropped"
+    (is (= ["abcdefghij" "  klmnop"] (map :s (console/wrap-rows [{:s "abcdefghijklmnop" :k :ok}] 10)))))
+  (testing "a short line is one row"
+    (is (= [{:s " :n 60" :k :ok}] (console/wrap-rows [{:s " :n 60" :k :ok}] 40)))))
