@@ -252,6 +252,37 @@
     (ui/write-line inner prow (str "» " input) fg-txt ui/bg)
     (ui/write-at inner col prow ch ui/bg fg-txt)))   ;; inverted cell
 
+(defn- break-at
+  "Where to break s to fit width: after its last space within the first
+   width+1 characters, so the space ends the line; at width when there is
+   none, a word too long for the row."
+  [s width]
+  (loop [i width]
+    (cond (< i 1) width
+          (= \space (nth s i)) i
+          :else (recur (dec i)))))
+
+(defn- indent-of [s]
+  (loop [i 0] (if (and (< i (count s)) (= \space (nth s i))) (recur (inc i)) i)))
+
+(defn wrap-rows
+  "The scrollback as screen rows of at most width characters: each output
+   line wrapped at spaces, its continuation rows indented like the line
+   itself plus two, so a pretty-printed map stays readable on a narrow
+   terminal. A line used to be cut at the panel's edge."
+  [out width]
+  (into []
+        (mapcat (fn [{:keys [s k]}]
+                  (let [pad (apply str (repeat (min (+ 2 (indent-of s)) (quot width 2)) " "))]
+                    (loop [line s rows []]
+                      (if (<= (count line) width)
+                        (conj rows {:s line :k k})
+                        (let [cut (break-at line width)
+                              rest-of (subs line cut)
+                              rest-of (subs rest-of (indent-of rest-of))]
+                          (recur (str pad rest-of) (conj rows {:s (subs line 0 cut) :k k}))))))))
+        out))
+
 (defn render-console
   "Repaint the minimum. When the scrollback / scroll / size changes (run, scroll,
    resize) redraw the whole panel; otherwise — the common case, typing — rewrite
@@ -275,7 +306,9 @@
             (let [box-inner (ui/box r title border ui/bg)
                   h (:h box-inner)
                   vis (max 1 (dec h))              ;; rows for scrollback (last = prompt)
-                  out (:output st)
+                  ;; one column goes to the space each row starts with
+                  out (wrap-rows (map #(update % :s (fn [s] (str " " s))) (:output st))
+                                 (:w box-inner))
                   n (count out)
                   s (:scroll st)
                   start (max 0 (- n vis s))
@@ -283,7 +316,7 @@
                   shown (subvec out start end)]
               (dotimes [i (count shown)]
                 (let [e (nth shown i)]
-                  (ui/write-line box-inner i (str " " (:s e)) (line-fg (:k e)) ui/bg)))
+                  (ui/write-line box-inner i (:s e) (line-fg (:k e)) ui/bg)))
               (draw-prompt box-inner (:input st) (:cursor st))))
           (term/flush))
 
