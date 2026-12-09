@@ -18,4 +18,4 @@
  :go/build-tags ["audio_oto"]
 
  :deps {github.com/mparrett/undertone/letgo
-        {:go/version "81f511d879848df676ebb35681fb1c2881ab2e8a"}}}
+        {:go/version "e19aaf2f27df886ae437ef1fb73e1984377759b2"}}}

@@ -41,9 +41,13 @@
       {:trigger        @(resolve 'undertone/trigger)
        :set-parameters @(resolve 'undertone/set-parameters)
        ;; Newer than the rest (undertone#60); without it every change waits
-       ;; for the pattern boundary.
+       ;; for the pattern boundary. Since undertone#194 it is no native of
+       ;; its own: set-parameters takes when to land as a second argument.
+       ;; A binding older than both takes one argument and refuses two, so
+       ;; there the change waits, as it always did.
        :set-parameters-now (or (some-> (resolve 'undertone/set-parameters-now) deref)
-                               @(resolve 'undertone/set-parameters))
+                               (let [f @(resolve 'undertone/set-parameters)]
+                                 (fn [m] (try (f m :now) (catch Exception _ (f m))))))
        :music-start    @(resolve 'undertone/music-start)
        :play-theme     @(resolve 'undertone/play-theme)
        :register-shot  @(resolve 'undertone/register-shot)
