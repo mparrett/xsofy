@@ -93,6 +93,20 @@
       (is (= [0 30] (map :delay-ms held)))
       (is (not-any? :on-flash held)))))
 
+(deftest a-ranged-blow-waits-for-the-enemy-flash
+  (let [trs [{:shot :shot/twang :delay-ms 0}
+             {:shot :shot/hit :delay-ms 125 :on-enemy-flash true}
+             {:shot :shot/cry :delay-ms 155 :on-enemy-flash true}]
+        [now held] (audio/flash-split trs :on-enemy-flash)]
+    (is (= [:shot/twang] (map :shot now)))
+    (testing "rebased to the flash, offsets kept, tag gone"
+      (is (= [0 30] (map :delay-ms held)))
+      (is (not-any? :on-enemy-flash held)))
+    (testing "the fallback waits past the last flight"
+      (is (= 155 (#'audio/flight-of trs :on-enemy-flash))))
+    (testing "the one-argument split is still the HP bar's"
+      (is (= 3 (count (first (audio/flash-split trs))))))))
+
 (deftest shots-leave-for-undertone-namespaced
   (testing "a bare shot gains the namespace, one that has it keeps it"
     (is (= [:shot/hit :shot/thud] (map :shot (#'audio/shot-refs [{:shot :hit} {:shot :shot/thud}])))))
