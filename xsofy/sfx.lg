@@ -1208,12 +1208,20 @@
    flash (xsofy.audio/hp-flash!), so the blow is heard when it is seen."
   #{:hit-taken :status-tick})
 
+(defn- ranged-blow?
+  "A blow you dealt that flew (an arrow, a thrown thing): its sounds wait
+   for the enemy bar's flash (xsofy.audio/enemy-flash!), as damage you take
+   waits for yours. Melee has no flight and stays instant (Matt, 2026-12-18)."
+  [ev]
+  (and (= :hit-dealt (:kind ev)) (pos? (or (:flight-ms ev) 0))))
+
 (defn for-events
   "The turn's event list -> one flat trigger vector. `salt` names the turn."
   [world salt evs]
   (vec (mapcat (fn [i ev] (let [seed (shot-seed world salt i)]
                             (cond->> (after-you ev seed (for-event ev seed))
-                              (damage-kinds (:kind ev)) (map #(assoc % :on-flash true)))))
+                              (damage-kinds (:kind ev)) (map #(assoc % :on-flash true))
+                              (ranged-blow? ev) (map #(assoc % :on-enemy-flash true)))))
                (range (count evs)) evs)))
 
 ;; ---- the per-turn frame ----

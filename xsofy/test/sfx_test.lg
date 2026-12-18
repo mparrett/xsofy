@@ -741,6 +741,18 @@
     (testing "quieter than S272's near chirp at the board's level (0.4 x 0.18)"
       (is (every? #(< (:gain %) (* 0.4 0.18)) chirps)))))
 
+(deftest a-ranged-blow-is-held-for-the-enemy-flash
+  (testing "a blow that flew waits for the enemy bar, every shot of it"
+    (let [shots (triggers {:kind :hit-dealt :severity 0.6 :flight-ms 100 :creature "rat"})]
+      (is (seq shots))
+      (is (every? :on-enemy-flash shots))))
+  (testing "a ranged kill too"
+    (is (every? :on-enemy-flash (triggers {:kind :hit-dealt :severity 0.6 :killed true :flight-ms 100}))))
+  (testing "melee has no flight and plays at once"
+    (is (not-any? :on-enemy-flash (triggers {:kind :hit-dealt :severity 0.6 :creature "rat"}))))
+  (testing "damage you take keeps its own flash"
+    (is (not-any? :on-enemy-flash (triggers {:kind :hit-taken :severity 0.5 :flight-ms 100})))))
+
 (deftest a-blow-that-costs-hp-is-held-for-the-flash
   (let [w0 {:turn 3 :depth 1 :entities {:player {:pos [5 5] :body {:hp 10 :max-hp 10}}}}
         hit (fn [hp] (assoc-in (assoc w0 :sfx [{:kind :hit-taken :severity 0.5 :flight-ms 100}])
