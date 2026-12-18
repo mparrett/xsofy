@@ -92,3 +92,12 @@
     (testing "held from the flash: the flight is spent, offsets kept"
       (is (= [0 30] (map :delay-ms held)))
       (is (not-any? :on-flash held)))))
+
+(deftest shots-leave-for-undertone-namespaced
+  (testing "a bare shot gains the namespace, one that has it keeps it"
+    (is (= [:shot/hit :shot/thud] (map :shot (#'audio/shot-refs [{:shot :hit} {:shot :shot/thud}])))))
+  (testing "one trigger map, as undertone/trigger also takes"
+    (is (= {:shot :shot/pluck :degree 2} (#'audio/shot-refs {:shot :pluck :degree 2}))))
+  (testing "the rest of a trigger is left as it was"
+    (is (= [{:shot :shot/run :group :descent :delay-ms 40}]
+           (#'audio/shot-refs [{:shot :run :group :descent :delay-ms 40}])))))

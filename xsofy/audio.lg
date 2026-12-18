@@ -34,11 +34,25 @@
       ("muted" "mute")    :muted
       :on)))
 
+(defn- shot-refs
+  "Trigger maps with each :shot as undertone names one: :shot/hit. xsofy.sfx
+   writes a shot by the bare name it registers under, in tables as well as
+   in :shot, so the reference is spelled here, where triggers leave for
+   undertone, and not at each of those. undertone#303 refuses a bare :shot."
+  [trs]
+  (let [ref (fn [tr]
+              (let [s (:shot tr)]
+                (if (and (keyword? s) (nil? (namespace s)))
+                  (assoc tr :shot (keyword "shot" (name s)))
+                  tr)))]
+    (if (map? trs) (ref trs) (mapv ref trs))))
+
 (def ^:private raw-natives
   (when (and (not= :off sound-mode) (resolve 'undertone/trigger))
     (try
       (require '[undertone.ambience])
-      {:trigger        @(resolve 'undertone/trigger)
+      {:trigger        (let [f @(resolve 'undertone/trigger)]
+                         (fn [trs] (f (shot-refs trs))))
        :set-parameters @(resolve 'undertone/set-parameters)
        ;; Newer than the rest (undertone#60); without it every change waits
        ;; for the pattern boundary. Since undertone#194 it is no native of
