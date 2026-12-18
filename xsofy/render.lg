@@ -787,13 +787,17 @@
    sidebar in place."
   [world]
   (let [now (ui/millis)
-        land (fn [x] (if (and x (nil? (:at x))) (assoc x :at now) x))]
+        landed? (volatile! false)
+        land (fn [x] (if (and x (nil? (:at x))) (do (vreset! landed? true) (assoc x :at now)) x))]
     (swap! enemy-hp update-vals
            (fn [e] (let [g (land (:ghost e))] (assoc e :ghost (when-not (ghost-done? g now) g)))))
     (swap! slain (fn [m] (into {} (for [[id s] m
                                         :let [s (land s)]
                                         :when (< (- now (:at s)) (+ hp-flash-ms slain-ms slain-fade-ms))]
                                     [id s]))))
+    ;; the blow on an enemy lands now: audio plays the hit sounds it held for
+    ;; it (resolved, so render needs no audio)
+    (when @landed? (some-> (resolve 'xsofy.audio/enemy-flash!) deref (apply [])))
     (reset! sidebar-drawn nil)
     (let [[tw th] (or (term/size) [0 0])]
       (when-let [r (:sidebar (ui/layout tw th))]
