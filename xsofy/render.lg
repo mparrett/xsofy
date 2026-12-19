@@ -245,6 +245,16 @@
                (>= ty 0) (< ty (:h r)))
       [(+ (:x r) tx) (+ (:y r) ty)])))
 
+(def ^:private remembered-appearance
+  ;; a remembered cell's look depends only on its tile, and a full repaint
+  ;; asks for it ~2000 times (a third of the repaint's cost, 2026-12-18)
+  (memoize
+    (fn [tile]
+      (let [style (style-tile tile)
+            [fr fg fb] (memory-color (:fg style))
+            [br bgg bb] (memory-color (:bg style))]
+        [(get terrain/tile-chars tile "?") fr fg fb br bgg bb]))))
+
 (defn- tile-appearance
   "Pure: the [ch fr fg fb br bg bb] a cell should display this frame. Animated
    tiles use rand-int, so their appearance differs every call by design."
@@ -305,11 +315,7 @@
             [ch fr fg fb br bgg bb])))
 
       remembered
-      (let [style (style-tile remembered)
-            ch (get terrain/tile-chars remembered "?")
-            [fr fg fb] (memory-color (:fg style))
-            [br bgg bb] (memory-color (:bg style))]
-        [ch fr fg fb br bgg bb])
+      (remembered-appearance remembered)
 
       :else
       (let [[br bgg bb] ui/bg]
@@ -366,26 +372,42 @@
     ;; freshly-blanked/scrolled screen; it repopulates as we draw. The FOV-delta
     ;; path never calls render-map, so there the buffer persists and the diff runs.
     (reset! cell-appearance {})
+    ;; Every cell is drawn here, so draw-cell!'s diff and per-cell cursor move
+    ;; are pure cost: write each row as one run (all tile glyphs are one column
+    ;; wide) and fill the buffer in one go at the end. Together with the memo
+    ;; above that roughly halves a camera shift's repaint (2026-12-18).
     ;; Walk screen cells and translate back to world coords, so we cover the
     ;; visible world window [cx, cx+w) × [cy, cy+h) (clamped to the map). The
     ;; old world-origin range [0, w) × [0, h) missed every on-screen cell once
     ;; the camera scrolled (cx/cy > 0), leaving narrow viewports with entities
     ;; drawn but no terrain.
-    (dotimes [sy (:h r)]
-      (dotimes [sx (:w r)]
-        (let [x (+ cx sx)
-              y (+ cy sy)]
-          (when (and (>= x 0) (< x width) (>= y 0) (< y height))
-            (let [visible (contains? fov [x y])
-                  remembered (get memory [x y])
-                  tile (when visible (terrain/tget terrain width x y))
-                  lv (when visible (light-of world x y))
-                  stain (when visible (get stains [x y]))
-                  gas (when visible (get gases [x y]))]
-              (render-map-tile r x y tile visible remembered lv stain gas))))
+    (let [buf (volatile! (transient {}))]
+      (dotimes [sy (:h r)]
+        (let [next-col (volatile! nil)]
+          (dotimes [sx (:w r)]
+            (let [x (+ cx sx)
+                  y (+ cy sy)]
+              (when (and (>= x 0) (< x width) (>= y 0) (< y height))
+                (let [visible (contains? fov [x y])
+                      remembered (get memory [x y])
+                      tile (when visible (terrain/tget terrain width x y))
+                      lv (when visible (light-of world x y))
+                      stain (when visible (get stains [x y]))
+                      gas (when visible (get gases [x y]))
+                      app (tile-appearance x y tile visible remembered lv stain gas)
+                      [ch fr fg fb br bgg bb] app
+                      col (+ (:x r) sx)]
+                  (when-not (= col @next-col) (term/move-cursor col (+ (:y r) sy)))
+                  (pen-fg! fr fg fb)
+                  (pen-bg! br bgg bb)
+                  (term/write ch)
+                  (vreset! next-col (inc col))
+                  (vswap! buf assoc! [x y] app))))))
         ;; Hands the thread back when the arrival captures a frame under the
-        ;; descent (capture-frame); a no-op otherwise.
-        (gt/tick! :render-row)))))
+        ;; descent (capture-frame); a no-op otherwise. What it draws moves the
+        ;; cursor, which is why each row starts with a move.
+        (gt/tick! :render-row))
+      (reset! cell-appearance (persistent! @buf)))))
 
 (defn entity-z-priority
   "Z-order weight for entities sharing a cell — higher wins.
