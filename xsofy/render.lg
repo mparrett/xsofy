@@ -905,7 +905,7 @@
       (ui/write-line r @row (str " Seed " (:seed-input world)) [80 80 95] ui/bg)
       (swap! row inc)
       ;; separator
-      (ui/write-line r @row (str "+" (apply str (repeat (- (:w r) 2) "-")) "+") [40 40 40] ui/bg)
+      (ui/write-line r @row (apply str (repeat (:w r) "-")) [40 40 40] ui/bg)
       (swap! row inc)
       ;; visible creatures, and the just-slain where they stood
       (note-enemy-hp! creatures (ui/millis))
