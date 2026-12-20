@@ -40,7 +40,13 @@
 ;; renders and the game register the same patches.
 
 (def custom-shots
-  [;; The everyday step (Matt's pick W100, round 42 of the sfx board,
+  [;; The menu tick (Matt's pick I001, round 35 of the sfx board, 2026-12-19):
+   ;; a dry tick of filtered noise, replacing the plucks on opening, closing
+   ;; and switching menus. Noise through a fixed filter has no pitch to move,
+   ;; so open and close are the same tick.
+   {:name :menu-tick :gate-ms 200
+    :patch [[:env 0.001 0.006 0 0.004] [:osc 0 :noise 0 1] [:mul] [:svf 3200 0.7 1 0] [:out 0.5 0.5]]}
+;; The everyday step (Matt's pick W100, round 42 of the sfx board,
    ;; 2026-11-24): a leather heel on stone. No tone and no reverb: a pitched
    ;; ring and a hard rubber thump read as "combat boots on a hardwood
    ;; floor". Built per step by stone-step-shots from these four.
@@ -1139,22 +1145,15 @@
   (mapv #(if (contains? % :send) % (assoc % :send 0)) trs))
 
 (defn menu-shots
-  "Menu sounds for a change of screen, `from` -> `to` (nil is the game):
-   opening rises a third, closing falls it, and moving between two screens is
-   one quiet pluck. Called by xsofy.audio/menu!, not from the turn's frame:
-   menus are UI, so they never touch the world."
+  "Menu sounds for a change of screen, `from` -> `to` (nil is the game): one
+   dry tick whether a menu opens, closes or gives way to another (I001,
+   levelled to the old switch pluck: 0.45 x 1.245 on the board). Called by
+   xsofy.audio/menu!, not from the turn's frame: menus are UI, so they never
+   touch the world."
   [from to]
-  (let [seed 77]
-    (dry
-     (cond
-      (= from to) []
-      (nil? from) [{:shot :pluck :degree 2 :octave 2 :gain 0.6 :pan 0.5 :seed seed}
-                   {:shot :pluck :degree 4 :octave 2 :gain 0.6 :pan 0.5 :delay-ms 45
-                    :seed (det/combine seed [:open])}]
-      (nil? to)   [{:shot :pluck :degree 4 :octave 2 :gain 0.6 :pan 0.5 :seed seed}
-                   {:shot :pluck :degree 2 :octave 2 :gain 0.6 :pan 0.5 :delay-ms 45
-                    :seed (det/combine seed [:close])}]
-      :else       [{:shot :pluck :degree 3 :octave 2 :gain 0.45 :pan 0.5 :seed seed}]))))
+  (if (= from to)
+    []
+    (dry [{:shot :menu-tick :note 60 :gain 0.56 :pan 0.5 :seed 77}])))
 
 (defn for-event
   "One event descriptor -> a vector of trigger maps, dry of the music's echo

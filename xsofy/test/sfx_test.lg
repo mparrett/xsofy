@@ -350,12 +350,12 @@
     (is (= :sick (:shot (first (triggers {:kind :status-tick :status :poison})))))))
 
 (deftest menu-shots-follow-the-screen
-  (testing "open rises, close falls, a switch is one pluck, no change is silent"
-    (let [deg (fn [trs] (mapv :degree trs))]
-      (is (= [2 4] (deg (sfx/menu-shots nil :inventory))))
-      (is (= [4 2] (deg (sfx/menu-shots :inventory nil))))
-      (is (= 1 (count (sfx/menu-shots :inventory :quick-menu))))
-      (is (empty? (sfx/menu-shots :inventory :inventory))))))
+  (testing "opening, closing and switching are one tick each; no change is silent"
+    (doseq [[from to] [[nil :inventory] [:inventory nil] [:inventory :quick-menu]]]
+      (is (= [:menu-tick] (mapv :shot (sfx/menu-shots from to)))))
+    (is (empty? (sfx/menu-shots :inventory :inventory))))
+  (testing "the tick is one of the game's own shots"
+    (is (some #(= :menu-tick (:name %)) sfx/custom-shots))))
 
 (defn- with-status [world k]
   (assoc-in world [:entities :player :statuses k] {:ttl 3 :max-ttl 3}))
