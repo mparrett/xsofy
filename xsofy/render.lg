@@ -2390,15 +2390,11 @@
   (let [events (:events plan)
         n (count events)]
     (sfx/with-frame
-      (loop [i @(:i plan)]
+      (loop [i @(:i plan) due (transient [])]
         (if (and (< i n) (<= (first (nth events i)) elapsed))
-          (let [[_ col row ch [r g b] [br bgc bb]] (nth events i)]
-            (term/move-cursor col row)
-            (term/set-fg r g b)
-            (term/set-bg br bgc bb)
-            (term/write ch)
-            (recur (inc i)))
-          (reset! (:i plan) i))))))
+          (recur (inc i) (conj! due (subvec (nth events i) 1)))
+          (do (sfx/write-cells! (persistent! due))
+              (reset! (:i plan) i)))))))
 
 (defn death-fade-done? [plan elapsed]
   (and (>= @(:i plan) (count (:events plan))) (>= elapsed (:total plan))))

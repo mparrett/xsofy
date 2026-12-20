@@ -502,15 +502,12 @@
 (defn- draw-cells!
   "Redraw captured cells, each at the brightness (part-f (:part cell))."
   [cells part-f]
-  (doseq [{:keys [x y s fg bg part]} cells]
-    (let [f (part-f part)]
-      (when (pos? f)
-        (let [[fr fg' fb] fg
-              [br bg' bb] bg]
-          (term/move-cursor x y)
-          (term/set-fg (from-bg fr f) (from-bg fg' f) (from-bg fb f))
-          (term/set-bg (from-bg br f) (from-bg bg' f) (from-bg bb f))
-          (term/write s))))))
+  (sfx/write-cells!
+    (keep (fn [{:keys [x y s fg bg part]}]
+            (let [f (part-f part)]
+              (when (pos? f)
+                [x y s (mapv #(from-bg % f) fg) (mapv #(from-bg % f) bg)])))
+          cells)))
 
 (defn- run-arrival!
   "Fade the descent out and the captured floor in, starting at `frame`.

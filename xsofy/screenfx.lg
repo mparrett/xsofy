@@ -98,6 +98,24 @@
     (term/move-cursor 1 (inc y))
     (term/write (apply str (repeat tw " ")))))
 
+(defn write-cells!
+  "Write `cells`, each [col row s [r g b] [r g b]], to the terminal in one
+   write: a cursor move only where a cell doesn't follow the one before it on
+   its row, a colour only when it changes. On wasm every term call is its own
+   crossing from Go to JS, and the fades wrote each cell with four of them.
+   Each character of `s` must take one column."
+  [cells]
+  (let [out (with-out-str
+              (loop [cs (seq cells) at nil fg nil bg nil]
+                (when cs
+                  (let [[col row s f b] (first cs)]
+                    (when-not (= at [col row]) (term/move-cursor col row))
+                    (when-not (= f fg) (let [[r g bl] f] (term/set-fg r g bl)))
+                    (when-not (= b bg) (let [[r g bl] b] (term/set-bg r g bl)))
+                    (term/write s)
+                    (recur (next cs) [(+ col (count s)) row] f b)))))]
+    (when (seq out) (term/write out))))
+
 (defn clear-screen
   "Paint the whole tw×th screen the dark background colour, as one synced frame."
   [tw th]
