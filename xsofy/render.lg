@@ -13,6 +13,7 @@
             [xsofy.input :as input]
             [xsofy.screenfx :as sfx]
             [xsofy.gentick :as gt]
+            [xsofy.weather :as wx]
             [xsofy.ui :as ui]
             [clojure.string :as cstr]))
 
@@ -2212,6 +2213,8 @@
   [{:keys [cells]} tw th]
   (sfx/write-cells! (scene-cells cells {:x 1 :y 1 :w tw :h th})))
 
+(declare forget-weather!)
+
 (defn close-death-panel!
   "Take down the panel (the message log) covering the death screen: put back
    only the scene under it, in one write. The runes come back on the next
@@ -2221,25 +2224,60 @@
     (let [[tw th] (term-dims)]
       (reset! open-panel-rect nil)
       (sfx/with-frame
-        (sfx/write-cells! (scene-cells (:cells (death-scene world tw th)) r))))
+        (sfx/write-cells! (scene-cells (:cells (death-scene world tw th)) r)))
+      (forget-weather!))
     (reset-death-screen!)))
+
+;; The wind and mist (xsofy.weather) for the scene on screen: {:key :st}, made
+;; again when the size, the world or the runes change.
+(def ^:private death-weather (atom nil))
+
+(defn- forget-weather!
+  "The scene was redrawn plain under the weather: rewrite what it changed."
+  []
+  (swap! death-weather #(some-> % (update :st wx/forget))))
+
+(defn- weather-changes!
+  "Advance the death screen's weather to `ms` and return the cells to write."
+  [world runes tw th ms]
+  (let [w @death-weather
+        k [tw th]
+        w (if (and w (= (:key w) k) (identical? (:world w) world) (identical? (:runes w) runes))
+            w
+            {:key k :world world :runes runes
+             :st (wx/make {:cells (:cells (death-scene world tw th))
+                           :grass-fgs (set (concat grass-near grass-far))
+                           :stone-bgs #{stone-face stone-side}
+                           :runes runes :tw tw :th th :screen-bg ui/bg})})
+        [st changes] (wx/step (:st w) ms)]
+    (reset! death-weather (assoc w :st st))
+    changes))
+
+;; the runes' pulse runs off time at the pace it had when the screen ticked
+;; every 120 ms; the screen now ticks every 60 for the mist
+(def ^:private rune-frame-ms 120)
 
 (defn render-death-screen
   "Draw the death screen: the whole scene only when it isn't already up (a
    new death, a resize, or after the message log covered it), then the
-   background runes at their brightness for `frame`."
-  [world runes frame]
+   background runes at their brightness `ms` into the screen, then the wind
+   and mist. With `ms` nil (the scene under the message log) only the scene."
+  [world runes ms]
   (sfx/with-frame
     (let [[tw th] (term-dims)
           drawn @death-drawn]
       (when-not (and drawn (= (:size drawn) [tw th]) (identical? (:world drawn) world))
         (draw-scene! (death-scene world tw th) tw th)
-        (reset! death-drawn {:size [tw th] :world world}))
-      ;; no background behind a rune: a tinted cell showed as a dim box
-      (sfx/write-cells!
-        (for [r runes
-              :let [b (max 0.1 (sfx/rune-brightness (:phase r) frame))]]
-          [(:x r) (:y r) (:glyph r) (mapv #(int (* % b)) (:color r)) ui/bg])))))
+        (reset! death-drawn {:size [tw th] :world world})
+        (forget-weather!))
+      (when ms
+        ;; no background behind a rune: a tinted cell showed as a dim box
+        (sfx/write-cells!
+          (concat
+            (for [r runes
+                  :let [b (max 0.1 (sfx/rune-brightness (:phase r) (quot ms rune-frame-ms)))]]
+              [(:x r) (:y r) (:glyph r) (mapv #(int (* % b)) (:color r)) ui/bg])
+            (weather-changes! world runes tw th ms)))))))
 
 ;; --- Death fade ---
 ;; The way into the death screen: the dungeon holds a moment, darkness closes

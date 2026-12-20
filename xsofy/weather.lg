@@ -1,0 +1,232 @@
+(ns xsofy.weather
+  "Wind and mist on the death screen: now and then a gust crosses the screen
+   and flips the grass's apostrophes (` and ') as its front passes, and a thin
+   mist drifts low round the grave, tinting the background of empty cells and
+   the foot of the stone. Matt picked every value here in the mock
+   (project-docs joint-xsofy/death-screen-mock/mist.html, 2026-12-19); the
+   blades themselves stay still (wind.html, 2026-12-18).
+
+   Pure: `make` reads the scene once, `step` takes the state and the time and
+   returns the new state and the cells that changed, for screenfx/write-cells!.
+   The randomness is cosmetic (rand), never the run's.")
+
+;; --- Mist ---
+
+(def ^:private mist-color [120 128 138])   ; cold grey
+(def ^:private mist-steps 8)
+(def ^:private mist-density 0.5)           ; thin
+(def ^:private mist-speed 0.6)             ; slow drift, noise units a second
+;; the thickest mist's share of its colour over the screen background, and a
+;; little more over the stone, whose face is already lighter
+(def ^:private mist-max 0.2)
+(def ^:private mist-max-stone 0.26)
+
+(defn- hash2
+  "A lattice point's value in [0, 1]: an integer hash, 32-bit as in the mock."
+  [x y]
+  (let [m 0xFFFFFFFF
+        n (bit-and (+ (* x 374761393) (* y 668265263)) m)
+        n (bit-and (* (bit-xor n (unsigned-bit-shift-right n 13)) 1274126177) m)]
+    (/ (double (bit-xor n (unsigned-bit-shift-right n 16))) 4294967295.0)))
+
+(defn- vnoise
+  "Smooth value noise: the hashed lattice, eased between its corners."
+  [x y]
+  (let [xi (long (math/floor x)) yi (long (math/floor y))
+        fx (- x xi) fy (- y yi)
+        u (* fx fx (- 3 (* 2 fx))) v (* fy fy (- 3 (* 2 fy)))
+        a (hash2 xi yi) b (hash2 (inc xi) yi)
+        c (hash2 xi (inc yi)) d (hash2 (inc xi) (inc yi))]
+    (+ a (* (- b a) u) (* (- c a) v) (* (+ (- a b c) d) u v))))
+
+(defn- noise-row
+  "Value noise along row `y` at x = 0, 1 .. w-1 scaled by `sx` and shifted by
+   `ox`, the row sitting at `ny` in noise space: one pair of corner hashes per
+   lattice column the row crosses, not four per cell. A vector of doubles."
+  [w sx ox ny]
+  (let [yi (long (math/floor ny)) fy (- ny yi) v (* fy fy (- 3 (* 2 fy)))]
+    (loop [x 0 xi nil top0 0.0 top1 0.0 bot0 0.0 bot1 0.0 out (transient [])]
+      (if (>= x w)
+        (persistent! out)
+        (let [nx (- (* x sx) ox)
+              xi' (long (math/floor nx))
+              fresh (not= xi' xi)
+              top0 (if fresh (hash2 xi' yi) top0) top1 (if fresh (hash2 (inc xi') yi) top1)
+              bot0 (if fresh (hash2 xi' (inc yi)) bot0) bot1 (if fresh (hash2 (inc xi') (inc yi)) bot1)
+              fx (- nx xi') u (* fx fx (- 3 (* 2 fx)))
+              t (+ top0 (* (- top1 top0) u))
+              b (+ bot0 (* (- bot1 bot0) u))]
+          (recur (inc x) xi' top0 top1 bot0 bot1 (conj! out (+ t (* (- b t) v)))))))))
+
+(defn- band
+  "How much mist row `y` may hold: none five rows above the ground, all of it
+   from the ground to three rows below, fading out over the next four."
+  [ground y]
+  (let [d (- y ground)]
+    (cond (< d -5) 0.0
+          (< d 0) (/ (+ d 5) 5.0)
+          (<= d 3) 1.0
+          :else (max 0.0 (- 1.0 (/ (- d 3) 4.0))))))
+
+(defn- level-of
+  "The mist's step, 0 (none) to mist-steps - 1, from the two noise octaves."
+  [n1 n2 bnd]
+  (let [n (+ (* 0.65 n1) (* 0.35 n2))
+        ;; value noise sits near 0.5: stretch the middle of its range to 0..1
+        v (min 1.0 (* (max 0.0 (/ (- n 0.42) 0.28)) bnd mist-density))]
+    (min (dec mist-steps) (long (math/floor (* v mist-steps))))))
+
+(defn- mist-level
+  "The mist's step at cell x y with drift `off` (one cell; see row-levels)."
+  [ground x y off]
+  (level-of (vnoise (- (* x 0.07) off) (+ (* y 0.22) (* off 0.05)))
+            (vnoise (- (* x 0.16) (* off 1.7)) (+ (* y 0.45) 7))
+            (band ground y)))
+
+(defn- row-levels
+  "Mist steps for row y, x = 0 .. w-1."
+  [ground w y off]
+  (let [a (noise-row w 0.07 off (+ (* y 0.22) (* off 0.05)))
+        b (noise-row w 0.16 (* off 1.7) (+ (* y 0.45) 7))
+        bnd (band ground y)]
+    (mapv #(level-of %1 %2 bnd) a b)))
+
+(defn- tint [c share]
+  (mapv (fn [v m] (long (math/round (+ v (* (- m v) share))))) c mist-color))
+
+;; --- Wind ---
+
+(def ^:private front-speed 40)              ; columns a second
+(def ^:private apos-flip {"'" ["`" 1] "`" ["'" -1]})
+
+(defn- gust-steps
+  "Steps a grass cell bends `age` ms after a gust's front reaches it: up, to
+   the full bend, back, then one step the other way (the sway back)."
+  [r age]
+  (let [dur (+ 520 (* r 220))]
+    (cond (neg? age) 0
+          (< age dur) (let [f (/ age dur)] (cond (< f 0.2) 1 (< f 0.75) 2 :else 1))
+          (and (>= age (+ dur 60)) (< age (+ dur 240))) -1
+          :else 0)))
+
+(defn- apos-glyph
+  "An apostrophe's glyph at `ms`: the first gust bending it decides which way
+   it slants."
+  [{:keys [x ch r lag]} gusts tw ms]
+  (or (some (fn [{:keys [dir t0]}]
+              (let [x0 (if (pos? dir) 0 tw)
+                    n (gust-steps r (- ms (+ t0 (* (/ (math/abs (- x x0)) front-speed) 1000) lag)))]
+                (when-not (zero? n)
+                  (let [want (if (pos? n) dir (- dir))
+                        [other slant] (get apos-flip ch)]
+                    (if (= slant want) ch other)))))
+            gusts)
+      ch))
+
+(defn- push
+  "How hard the gusts crossing at `ms` push the mist along: a larger drift
+   offset moves it right, so a gust blowing right (dir 1) adds to it."
+  [gusts ms]
+  (reduce (fn [p {:keys [dir t0 strong]}]
+            (let [a (- ms t0)]
+              (if (< 0 a 3000)
+                (+ p (* dir (if strong 1.2 0.75) (math/sin (/ (* math/PI a) 3000.0))))
+                p)))
+          0.0 gusts))
+
+(defn- next-gust-ms [ms] (+ ms 4000 (rand-int 5000)))
+
+;; --- State ---
+
+(defn make
+  "Weather for a scene: `cells` {[x y] [glyph fg bg]} (0-based) as drawn,
+   `grass-fgs` the grass's colours, `stone-bgs` the stone face's, `runes` the
+   rune cells to stay off ({:x :y}, 1-based), on a tw x th screen. `screen-bg`
+   is the background of an empty cell."
+  [{:keys [cells grass-fgs stone-bgs runes tw th screen-bg]}]
+  (let [stone-ys (keep (fn [[[_ y] [_ _ bg]]] (when (contains? stone-bgs bg) y)) cells)
+        ground (if (seq stone-ys) (inc (apply max stone-ys)) (quot (* th 2) 3))
+        foot (- ground 3)
+        rune-at (set (map (fn [{:keys [x y]}] [(dec x) (dec y)]) runes))
+        ;; inside a box (the message panel): between the first and last border
+        ;; on its row; mist stays out
+        boxed (fn [y]
+                (let [bx (sort (keep (fn [x] (let [c (get cells [x y])]
+                                               (when (and c (= (first c) "│")
+                                                          (not (contains? grass-fgs (second c))))
+                                                 x)))
+                                     (range tw)))]
+                  (if (>= (count bx) 2) [(first bx) (last bx)] nil)))
+        empty-cell (fn [c] (or (nil? c) (and (= (first c) " ") (= (nth c 2) screen-bg))))
+        mist (vec (for [y (range (max 0 (- ground 5)) (min th (+ ground 8)))
+                        :let [[b0 b1] (boxed y)]
+                        x (range tw)
+                        :let [c (get cells [x y])]
+                        :when (and (not (rune-at [x y]))
+                                   (not (and b0 (< b0 x b1)))
+                                   (or (empty-cell c)
+                                       (and (>= y foot) (contains? stone-bgs (nth c 2)))))]
+                    {:x x :y y :cell (or c [" " screen-bg screen-bg])}))
+        ;; half the apostrophes move in a gust (Matt's pick, "share that moves")
+        apos (vec (for [[[x y] [ch fg bg]] cells
+                        :when (and (contains? apos-flip ch) (contains? grass-fgs fg))
+                        :let [r (rand)]
+                        :when (< r 0.5)]
+                    {:x x :y y :ch ch :fg fg :bg bg :r r :lag (* (rand) 120)}))
+        ;; each background the mist can cover, tinted at every step: a lookup,
+        ;; not three colour sums per cell per tick
+        tints (into {} (for [bg (distinct (map #(nth (:cell %) 2) mist))]
+                         [bg (mapv (fn [lv]
+                                     (tint bg (* (/ (double lv) (dec mist-steps))
+                                                 (if (= bg screen-bg) mist-max mist-max-stone))))
+                                   (range mist-steps))]))]
+    {:tw tw :ground ground :mist mist :mist-rows (vec (distinct (map :y mist))) :apos apos
+     :tints tints
+     ;; what is on screen: each mist cell's step (0 = the plain scene) and each
+     ;; apostrophe's glyph
+     :levels (vec (repeat (count mist) 0)) :glyphs (mapv :ch apos)
+     :gusts [] :next-gust nil :off 0.0 :last-ms nil}))
+
+(defn forget
+  "The screen under the weather was redrawn plain (the scene, after the
+   message log): the next step writes every cell the weather has changed."
+  [st]
+  (assoc st :levels (vec (repeat (count (:mist st)) 0)) :glyphs (mapv :ch (:apos st))))
+
+(defn step
+  "Advance to `ms` (elapsed, monotonic): start gusts on their schedule, drift
+   the mist, and return [state changes], changes as [col row glyph fg bg]
+   (1-based) for every cell that differs from what is on screen."
+  [st ms]
+  (let [dt (if (:last-ms st) (min 100 (- ms (:last-ms st))) 0)
+        next-at (or (:next-gust st) (next-gust-ms ms))
+        [gusts next-at] (if (>= ms next-at)
+                          [(conj (:gusts st) {:dir (if (< (rand) 0.5) 1 -1) :t0 ms :strong (< (rand) 0.33)})
+                           (next-gust-ms ms)]
+                          [(:gusts st) next-at])
+        gusts (filterv #(< (- ms (:t0 %)) 6000) gusts)
+        off (+ (:off st) (* (/ dt 1000.0) mist-speed (+ 1.0 (push gusts ms))))
+        st (assoc st :gusts gusts :next-gust next-at :off off :last-ms ms)
+        rows (into {} (map (fn [y] [y (row-levels (:ground st) (:tw st) y off)])) (:mist-rows st))
+        mist (:mist st) tints (:tints st) old (:levels st)
+        [levels changes]
+        (loop [i 0 levels (transient []) changes (transient [])]
+          (if (>= i (count mist))
+            [(persistent! levels) changes]
+            (let [{:keys [x y cell]} (nth mist i)
+                  lv (nth (get rows y) x)]
+              (recur (inc i) (conj! levels lv)
+                     (if (= lv (nth old i))
+                       changes
+                       (let [[ch fg bg] cell]
+                         (conj! changes [(inc x) (inc y) ch fg (nth (get tints bg) lv)])))))))
+        apos (:apos st) old-g (:glyphs st)
+        [glyphs changes]
+        (loop [i 0 glyphs (transient []) changes changes]
+          (if (>= i (count apos))
+            [(persistent! glyphs) (persistent! changes)]
+            (let [{:keys [x y fg bg] :as a} (nth apos i)
+                  g (apos-glyph a gusts (:tw st) ms)]
+              (recur (inc i) (conj! glyphs g)
+                     (if (= g (nth old-g i)) changes (conj! changes [(inc x) (inc y) g fg bg]))))))]
+    [(assoc st :levels levels :glyphs glyphs) (sort-by (fn [[col row]] [row col]) changes)]))

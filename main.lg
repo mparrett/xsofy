@@ -528,6 +528,7 @@
                    (if (= r :done)
                      (render/mark-death-drawn! world tw th)
                      (render/reset-death-screen!)))
+               t0 (ui/millis)
                ;; the runes are scattered once per size and kept across the
                ;; message log: re-scattering on its close made them jump
                result (loop [prev nil]
@@ -539,14 +540,15 @@
                                   {:sources  [(ui/input-source ui/raw-key->event) (ui/clock-source 0)]
                                    :state    {:frame 0 :size [tw th] :runes runes}
                                    :step     step
-                                   :render   (fn [st] (render/render-death-screen world (:runes st) (:frame st)))
-                                   :frame-ms 120})]
+                                   :render   (fn [st] (render/render-death-screen world (:runes st) (- (ui/millis) t0)))
+                                   ;; 60 ms for the mist's drift (Matt's pick in the mock)
+                                   :frame-ms 60})]
                           (if (= r :messages)
                             (do (ui/modal-loop (assoc world :screen :messages)
                                                render/render-messages-screen messages-input
                                                ;; the scene under the log: already up on
                                                ;; entry; redrawn at the new size on a resize
-                                               {:background! (fn [& _] (render/render-death-screen world [] 0))})
+                                               {:background! (fn [& _] (render/render-death-screen world [] nil))})
                                 (render/close-death-panel! world)
                                 (recur {:size [tw th] :runes runes}))
                             r)))]
