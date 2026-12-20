@@ -1844,6 +1844,28 @@
       :else
       (log-msg world "Blocked."))))))
 
+(defn check-player-death
+  "The death screen if the player is gone or out of HP, else `w` unchanged.
+   Run at the end of every turn, and of a confirmed hazard step, which
+   applies its damage outside the turn: without it a fatal step left the
+   player standing at 0 HP until the next key."
+  [w]
+  ;; check for player death (entity missing or no HP)
+  (if (or (nil? (get-in w [:entities :player]))
+          (nil? (get-in w [:entities :player :body :hp]))
+          (<= (get-in w [:entities :player :body :hp] 0) 0))
+    ;; Skip the generic "You die..." when a specific kill line ("The X
+    ;; kills you!") was just logged — it's redundant. Non-combat deaths
+    ;; (poison/burning) keep it as their death marker (balance.lg relies
+    ;; on it too).
+    (let [last-msg (let [e (peek (or (:log w) []))]
+                     (if (map? e) (:msg e) e))
+          kill-line? (and (string? last-msg) (str/includes? last-msg "kills you"))]
+      (-> w
+          (cond-> (not kill-line?) (log-msg "You die..."))
+          (assoc :screen :death)))
+    w))
+
 (defn confirm-hazard-step [world]
   "Execute the pending hazard step after player confirms."
   (let [[nx ny] (:hazard-pos world)
@@ -1857,9 +1879,10 @@
               (update :turn inc)
               update-fov
               (apply-hazard-effects :player nx ny))]
-    (if (get-in w [:entities :player])
-      (log-msg w (str "You step into the " (:name info) "."))
-      w)))
+    (check-player-death
+      (if (get-in w [:entities :player])
+        (log-msg w (str "You step into the " (:name info) "."))
+        w))))
 
 (defn cancel-hazard-step [world]
   "Cancel the pending hazard step."
@@ -2042,18 +2065,4 @@
                     (update-fov w3)
                     w3)))
               w)]
-      ;; check for player death (entity missing or no HP)
-      (if (or (nil? (get-in w [:entities :player]))
-              (nil? (get-in w [:entities :player :body :hp]))
-              (<= (get-in w [:entities :player :body :hp] 0) 0))
-        ;; Skip the generic "You die..." when a specific kill line ("The X
-        ;; kills you!") was just logged — it's redundant. Non-combat deaths
-        ;; (poison/burning) keep it as their death marker (balance.lg relies
-        ;; on it too).
-        (let [last-msg (let [e (peek (or (:log w) []))]
-                         (if (map? e) (:msg e) e))
-              kill-line? (and (string? last-msg) (str/includes? last-msg "kills you"))]
-          (-> w
-              (cond-> (not kill-line?) (log-msg "You die..."))
-              (assoc :screen :death)))
-        w))))
+      (check-player-death w))))
