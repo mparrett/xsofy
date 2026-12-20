@@ -2174,7 +2174,8 @@
         n (min 30 (quot (* tw th) 90))]
     (loop [out [] tries 0]
       (if (or (>= (count out) n) (> tries (* 40 n)))
-        out
+        ;; tagged with the size they were placed for: see render-death-screen
+        (with-meta out {:size [tw th]})
         (let [x (quot (+ (rand-int tw) (rand-int tw)) 2)
               y (quot (+ (rand-int th) (rand-int th)) 2)
               v (- (rand-int 60) 30)]
@@ -2265,12 +2266,19 @@
   [world runes ms]
   (sfx/with-frame
     (let [[tw th] (term-dims)
-          drawn @death-drawn]
-      (when-not (and drawn (= (:size drawn) [tw th]) (identical? (:world drawn) world))
+          drawn @death-drawn
+          ;; runes placed for another size (a resize landed between the
+          ;; loop's size check and this frame) wait for the next tick, which
+          ;; scatters them afresh; drawn, they landed on the scene's text
+          runes (when (and ms (= (:size (meta runes)) [tw th])) runes)]
+      ;; a new set of runes redraws the scene too, so the old ones and the
+      ;; mist laid for them are wiped rather than left behind
+      (when-not (and drawn (= (:size drawn) [tw th]) (identical? (:world drawn) world)
+                     (or (nil? runes) (identical? (:runes drawn) runes)))
         (draw-scene! (death-scene world tw th) tw th)
-        (reset! death-drawn {:size [tw th] :world world})
+        (reset! death-drawn {:size [tw th] :world world :runes (or runes (:runes drawn))})
         (forget-weather!))
-      (when ms
+      (when runes
         ;; no background behind a rune: a tinted cell showed as a dim box
         (sfx/write-cells!
           (concat
