@@ -1,0 +1,72 @@
+(ns xsofy.test.weather-test
+  (:require [test :refer [deftest is testing]]
+            [xsofy.weather :as wx]
+            [xsofy.world :as world]
+            [xsofy.render :as render]
+            [xsofy.ui :as ui]))
+
+;; The death screen's wind and mist only ever touch the cells they own: empty
+;; cells round the grave, the stone's foot (its glyphs kept) and the grass's
+;; apostrophes. Run for 30 s of screen time with gusts, on a real scene.
+
+(def ^:private grass-fgs #{[45 85 32] [65 120 45] [90 150 60] [28 50 22] [36 62 27]})
+(def ^:private stone-bgs #{[26 23 19] [21 19 16]})
+
+(defn- scene [tw th]
+  (set-rand-seed! 1)
+  (:cells (render/death-scene (world/make-world 79 30 12345) tw th)))
+
+(defn- weather [cells tw th runes]
+  (wx/make {:cells cells :grass-fgs grass-fgs :stone-bgs stone-bgs :runes runes
+            :tw tw :th th :screen-bg ui/bg}))
+
+(defn- run [st ms-list]
+  (reduce (fn [[st all] ms] (let [[st ch] (wx/step st ms)] [st (into all ch)]))
+          [st []] ms-list))
+
+(deftest weather-touches-only-its-own-cells
+  (let [tw 100 th 38
+        cells (scene tw th)
+        runes [{:x 3 :y 21} {:x 97 :y 22}]
+        st (weather cells tw th runes)
+        [_ changes] (run st (range 0 30000 60))]
+    (is (seq changes) "the mist and wind change something in 30 s")
+    (doseq [[col row ch fg bg] changes
+            :let [k [(dec col) (dec row)]
+                  c (get cells k)]]
+      (is (not (contains? #{[3 21] [97 22]} [col row])) "never on a rune")
+      (cond
+        ;; an apostrophe in the grass: only its glyph flips
+        (and c (contains? #{"'" "`"} (first c)) (contains? grass-fgs (second c)))
+        (do (is (contains? #{"'" "`"} ch)) (is (= fg (second c))) (is (= bg (nth c 2))))
+        ;; the stone's foot: its glyph and colour kept, the background tinted
+        (and c (contains? stone-bgs (nth c 2)))
+        (do (is (= ch (first c))) (is (= fg (second c))))
+        ;; anything else must have been an empty cell
+        :else
+        (do (is (or (nil? c) (and (= " " (first c)) (= ui/bg (nth c 2))))
+                (str "only empty cells take mist, not " c " at " k))
+            (is (= " " ch)))))))
+
+(deftest forget-rewrites-the-mist
+  (let [tw 100 th 38
+        st (weather (scene tw th) tw th [])
+        [st _] (run st (range 0 5000 60))
+        misty (count (remove zero? (:levels st)))
+        [_ ch] (wx/step (wx/forget st) 5000)]
+    (testing "after the scene is redrawn plain, every misty cell is written again"
+      (is (pos? misty))
+      (is (>= (count ch) misty)))))
+
+(deftest mist-stays-out-of-the-panel
+  (let [tw 100 th 38
+        cells (scene tw th)
+        st (weather cells tw th [])
+        panel-rows (set (keep (fn [[[_ y] [ch]]] (when (= ch "│") y)) cells))]
+    (doseq [{:keys [x y]} (:mist st)
+            :when (contains? panel-rows y)
+            :let [bx (sort (keep (fn [[[xx yy] [ch fg]]]
+                                   (when (and (= yy y) (= ch "│") (not (contains? grass-fgs fg))) xx))
+                                 cells))]]
+      (is (not (and (>= (count bx) 2) (< (first bx) x (last bx))))
+          (str "mist cell inside a box at " [x y])))))
