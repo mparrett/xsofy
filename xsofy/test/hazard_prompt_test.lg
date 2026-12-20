@@ -2,7 +2,8 @@
   "What a key pressed at the hazard prompt (\"Dive into the depths?\") means."
   (:require [test :refer [deftest is testing]]
             [xsofy.world :as w]
-            [xsofy.render :as render]))
+            [xsofy.render :as render]
+            [xsofy.terrain]))
 
 ;; the pending step is upward: the hazard is at dx 0, dy -1
 (def ^:private at-prompt {:screen :confirm-hazard :hazard-dx 0 :hazard-dy -1})
@@ -50,3 +51,16 @@
     (is (= 61 (:x (render/hazard-panel-rect mr [80 10] 0 20 4)))))
   (testing "a map too small for it: no panel"
     (is (nil? (render/hazard-panel-rect {:x 1 :y 1 :w 10 :h 3} [5 2] 0 20 4)))))
+
+(deftest a-fatal-hazard-step-dies-at-once
+  (testing "confirming a step into lava that kills goes straight to the death screen"
+    (let [world (w/make-world 79 30 12345)
+          [px py] (get-in world [:entities :player :pos])
+          _ (xsofy.terrain/tset! (:terrain world) (:width world) px (dec py) 7)
+          prompt (assoc world :screen :confirm-hazard :hazard-pos [px (dec py)]
+                        :hazard-dx 0 :hazard-dy -1)
+          low (assoc-in prompt [:entities :player :body :hp] 3)
+          after (w/confirm-hazard-step low)]
+      (is (= :death (:screen after)))
+      (testing "and one that doesn't kill leaves the player playing"
+        (is (nil? (:screen (w/confirm-hazard-step (assoc-in prompt [:entities :player :body :hp] 100)))))))))
