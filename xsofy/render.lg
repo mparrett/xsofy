@@ -360,13 +360,49 @@
 (defn render-map-tile [r x y tile visible remembered light-val stain gas]
   (draw-cell! r x y (tile-appearance x y tile visible remembered light-val stain gas)))
 
-(defn render-map [world r]
+(defn- draw-map-row!
+  "Draw terminal row `row`, columns [c0, c1), of map rect `mr` as one run: a
+   cursor move only where the run breaks (all tile glyphs are one column wide),
+   no diff against cell-appearance (the caller draws every cell). Each cell's
+   appearance goes into the transient in volatile `buf`. Columns outside `mr`
+   are skipped; a column past the world's edge is written blank when
+   `blank-off-world?`."
+  [world mr row c0 c1 blank-off-world? buf]
   (let [{:keys [terrain width height fov memory]} world
         stains (or (:stains world) {})
         gases (or (:gases world) {})
-        cx (or (:cx r) 0)
-        cy (or (:cy r) 0)]
-    (pen-reset!)   ; start of a contiguous penned batch (see sgr-pen)
+        cx (or (:cx mr) 0)
+        cy (or (:cy mr) 0)
+        y (+ cy (- row (:y mr)))
+        next-col (volatile! nil)
+        at! (fn [col] (when-not (= col @next-col) (term/move-cursor col row))
+              (vreset! next-col (inc col)))]
+    (when (and (>= row (:y mr)) (< row (+ (:y mr) (:h mr))))
+      (loop [col (max c0 (:x mr))]
+        (when (< col (min c1 (+ (:x mr) (:w mr))))
+          (let [x (+ cx (- col (:x mr)))]
+            (if (and (>= x 0) (< x width) (>= y 0) (< y height))
+              (let [visible (contains? fov [x y])
+                    app (tile-appearance x y
+                                         (when visible (terrain/tget terrain width x y))
+                                         visible (get memory [x y])
+                                         (when visible (light-of world x y))
+                                         (when visible (get stains [x y]))
+                                         (when visible (get gases [x y])))
+                    [ch fr fg fb br bgg bb] app]
+                (at! col)
+                (pen-fg! fr fg fb)
+                (pen-bg! br bgg bb)
+                (term/write ch)
+                (vswap! buf assoc! [x y] app))
+              (when blank-off-world?
+                (at! col)
+                (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
+                (term/write " "))))
+          (recur (inc col)))))))
+
+(defn render-map [world r]
+  (pen-reset!)   ; start of a contiguous penned batch (see sgr-pen)
     ;; render-map is the full-repaint path (render-full, camera shift, floor
     ;; change, resize). Drop the appearance buffer so every cell redraws over the
     ;; freshly-blanked/scrolled screen; it repopulates as we draw. The FOV-delta
@@ -383,31 +419,12 @@
     ;; drawn but no terrain.
     (let [buf (volatile! (transient {}))]
       (dotimes [sy (:h r)]
-        (let [next-col (volatile! nil)]
-          (dotimes [sx (:w r)]
-            (let [x (+ cx sx)
-                  y (+ cy sy)]
-              (when (and (>= x 0) (< x width) (>= y 0) (< y height))
-                (let [visible (contains? fov [x y])
-                      remembered (get memory [x y])
-                      tile (when visible (terrain/tget terrain width x y))
-                      lv (when visible (light-of world x y))
-                      stain (when visible (get stains [x y]))
-                      gas (when visible (get gases [x y]))
-                      app (tile-appearance x y tile visible remembered lv stain gas)
-                      [ch fr fg fb br bgg bb] app
-                      col (+ (:x r) sx)]
-                  (when-not (= col @next-col) (term/move-cursor col (+ (:y r) sy)))
-                  (pen-fg! fr fg fb)
-                  (pen-bg! br bgg bb)
-                  (term/write ch)
-                  (vreset! next-col (inc col))
-                  (vswap! buf assoc! [x y] app))))))
+        (draw-map-row! world r (+ (:y r) sy) (:x r) (+ (:x r) (:w r)) false buf)
         ;; Hands the thread back when the arrival captures a frame under the
         ;; descent (capture-frame); a no-op otherwise. What it draws moves the
         ;; cursor, which is why each row starts with a move.
         (gt/tick! :render-row))
-      (reset! cell-appearance (persistent! @buf)))))
+      (reset! cell-appearance (persistent! @buf))))
 
 (defn entity-z-priority
   "Z-order weight for entities sharing a cell — higher wins.
@@ -2613,28 +2630,15 @@
   "Redraw the map cells under terminal rect `rect` from `world`, as render-map
    would, so whatever was drawn over them is gone."
   [world mr rect]
-  (let [{:keys [terrain width height fov memory]} world
-        cx (or (:cx mr) 0)
-        cy (or (:cy mr) 0)]
-    (pen-reset!)
-    (doseq [row (range (:y rect) (+ (:y rect) (:h rect)))
-            col (range (:x rect) (+ (:x rect) (:w rect)))]
-      (let [x (+ cx (- col (:x mr)))
-            y (+ cy (- row (:y mr)))]
-        (if-not (and (>= x 0) (< x width) (>= y 0) (< y height))
-          ;; past the world's edge: render-map leaves these to the full clear
-          (do (term/move-cursor col row)
-              (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
-              (term/write " "))
-          (let [visible (contains? fov [x y])]
-            ;; the buffer still holds what was there before the panel
-            (swap! cell-appearance dissoc [x y])
-            (render-map-tile mr x y
-                             (when visible (terrain/tget terrain width x y))
-                             visible (get memory [x y])
-                             (when visible (light-of world x y))
-                             (when visible (get (:stains world) [x y]))
-                             (when visible (get (:gases world) [x y])))))))))
+  (pen-reset!)
+  ;; Every cell under the panel is drawn, as in render-map, so it takes the
+  ;; same row runs; past the world's edge a cell is written blank, since
+  ;; render-map leaves those to the full clear. The drawn cells replace what
+  ;; the buffer held from before the panel, in one update.
+  (let [buf (volatile! (transient {}))]
+    (doseq [row (range (:y rect) (+ (:y rect) (:h rect)))]
+      (draw-map-row! world mr row (:x rect) (+ (:x rect) (:w rect)) true buf))
+    (swap! cell-appearance into (persistent! @buf))))
 
 
 (defn- overlaps? [a b]
