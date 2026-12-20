@@ -245,15 +245,22 @@
                (>= ty 0) (< ty (:h r)))
       [(+ (:x r) tx) (+ (:y r) ty)])))
 
-(def ^:private remembered-appearance
-  ;; a remembered cell's look depends only on its tile, and a full repaint
-  ;; asks for it ~2000 times (a third of the repaint's cost, 2026-12-18)
-  (memoize
-    (fn [tile]
-      (let [style (style-tile tile)
-            [fr fg fb] (memory-color (:fg style))
-            [br bgg bb] (memory-color (:bg style))]
-        [(get terrain/tile-chars tile "?") fr fg fb br bgg bb]))))
+(defn- remembered-appearance*
+  [tile]
+  (let [style (style-tile tile)
+        [fr fg fb] (memory-color (:fg style))
+        [br bgg bb] (memory-color (:bg style))]
+    [(get terrain/tile-chars tile "?") fr fg fb br bgg bb]))
+
+;; A remembered cell's look depends only on its tile, and a full repaint asks
+;; for it ~2000 times (a third of the repaint's cost, 2026-12-18). Tiles are
+;; small ints, so the looks sit in a vector indexed by tile: cheaper per call
+;; than memoize, which builds and hashes an argument vector each time.
+(def ^:private remembered-apps
+  (mapv remembered-appearance* (range (inc (reduce max (keys terrain/tile-chars))))))
+
+(defn- remembered-appearance [tile]
+  (or (get remembered-apps tile) (remembered-appearance* tile)))
 
 (defn- tile-appearance
   "Pure: the [ch fr fg fb br bg bb] a cell should display this frame. Animated
@@ -387,19 +394,20 @@
                 (when (< col (min c1 (+ (:x mr) (:w mr))))
                   (let [x (+ cx (- col (:x mr)))]
                     (if (and (>= x 0) (< x width) (>= y 0) (< y height))
-                      (let [visible (contains? fov [x y])
+                      (let [k [x y]
+                            visible (contains? fov k)
                             app (tile-appearance x y
                                                  (when visible (terrain/tget terrain width x y))
-                                                 visible (get memory [x y])
+                                                 visible (get memory k)
                                                  (when visible (light-of world x y))
-                                                 (when visible (get stains [x y]))
-                                                 (when visible (get gases [x y])))
+                                                 (when visible (get stains k))
+                                                 (when visible (get gases k)))
                             [ch fr fg fb br bgg bb] app]
                         (at! col)
                         (pen-fg! fr fg fb)
                         (pen-bg! br bgg bb)
                         (term/write ch)
-                        (vswap! buf assoc! [x y] app))
+                        (vswap! buf assoc! k app))
                       (when blank-off-world?
                         (at! col)
                         (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
