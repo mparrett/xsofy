@@ -70,3 +70,11 @@
                                  cells))]]
       (is (not (and (>= (count bx) 2) (< (first bx) x (last bx))))
           (str "mist cell inside a box at " [x y])))))
+
+(deftest mist-fades-in
+  (let [tw 100 th 38
+        st (weather (scene tw th) tw th [])
+        misty-at (fn [ms-list] (count (remove zero? (:levels (first (run st ms-list))))))]
+    (testing "no mist on the first frame, some by the time it has gathered"
+      (is (zero? (misty-at [0])))
+      (is (< (misty-at (range 0 600 60)) (misty-at (range 0 4000 60)))))))

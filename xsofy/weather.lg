@@ -84,12 +84,22 @@
             (band ground y)))
 
 (defn- row-levels
-  "Mist steps for row y, x = 0 .. w-1."
-  [ground w y off]
+  "Mist steps for row y, x = 0 .. w-1, at strength `fade` (0..1)."
+  [ground w y off fade]
   (let [a (noise-row w 0.07 off (+ (* y 0.22) (* off 0.05)))
         b (noise-row w 0.16 (* off 1.7) (+ (* y 0.45) 7))
-        bnd (band ground y)]
+        bnd (* (band ground y) fade)]
     (mapv #(level-of %1 %2 bnd) a b)))
+
+;; the mist gathers over this long once the screen is up rather than being
+;; there at once (Matt, 2026-12-19)
+(def ^:private mist-fade-ms 3000)
+
+(defn- fade-in
+  "The mist's strength `age` ms after the screen came up: eased from 0 to 1."
+  [age]
+  (let [f (min 1.0 (max 0.0 (/ (double age) mist-fade-ms)))]
+    (* f f (- 3 (* 2 f)))))
 
 (defn- tint [c share]
   (mapv (fn [v m] (long (math/round (+ v (* (- m v) share))))) c mist-color))
@@ -185,7 +195,7 @@
      ;; what is on screen: each mist cell's step (0 = the plain scene) and each
      ;; apostrophe's glyph
      :levels (vec (repeat (count mist) 0)) :glyphs (mapv :ch apos)
-     :gusts [] :next-gust nil :off 0.0 :last-ms nil}))
+     :gusts [] :next-gust nil :off 0.0 :last-ms nil :born nil}))
 
 (defn forget
   "The screen under the weather was redrawn plain (the scene, after the
@@ -206,8 +216,10 @@
                           [(:gusts st) next-at])
         gusts (filterv #(< (- ms (:t0 %)) 6000) gusts)
         off (+ (:off st) (* (/ dt 1000.0) mist-speed (+ 1.0 (push gusts ms))))
-        st (assoc st :gusts gusts :next-gust next-at :off off :last-ms ms)
-        rows (into {} (map (fn [y] [y (row-levels (:ground st) (:tw st) y off)])) (:mist-rows st))
+        born (or (:born st) ms)
+        fade (fade-in (- ms born))
+        st (assoc st :gusts gusts :next-gust next-at :off off :last-ms ms :born born)
+        rows (into {} (map (fn [y] [y (row-levels (:ground st) (:tw st) y off fade)])) (:mist-rows st))
         mist (:mist st) tints (:tints st) old (:levels st)
         [levels changes]
         (loop [i 0 levels (transient []) changes (transient [])]
