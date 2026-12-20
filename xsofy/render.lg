@@ -366,7 +366,11 @@
    no diff against cell-appearance (the caller draws every cell). Each cell's
    appearance goes into the transient in volatile `buf`. Columns outside `mr`
    are skipped; a column past the world's edge is written blank when
-   `blank-off-world?`."
+   `blank-off-world?`.
+
+   The row is built in memory and written once: on wasm each term call is its
+   own crossing from Go to JS, up to four per cell. (capture-frame records the
+   term calls instead of printing them, so there the string is empty.)"
   [world mr row c0 c1 blank-off-world? buf]
   (let [{:keys [terrain width height fov memory]} world
         stains (or (:stains world) {})
@@ -376,55 +380,57 @@
         y (+ cy (- row (:y mr)))
         next-col (volatile! nil)
         at! (fn [col] (when-not (= col @next-col) (term/move-cursor col row))
-              (vreset! next-col (inc col)))]
-    (when (and (>= row (:y mr)) (< row (+ (:y mr) (:h mr))))
-      (loop [col (max c0 (:x mr))]
-        (when (< col (min c1 (+ (:x mr) (:w mr))))
-          (let [x (+ cx (- col (:x mr)))]
-            (if (and (>= x 0) (< x width) (>= y 0) (< y height))
-              (let [visible (contains? fov [x y])
-                    app (tile-appearance x y
-                                         (when visible (terrain/tget terrain width x y))
-                                         visible (get memory [x y])
-                                         (when visible (light-of world x y))
-                                         (when visible (get stains [x y]))
-                                         (when visible (get gases [x y])))
-                    [ch fr fg fb br bgg bb] app]
-                (at! col)
-                (pen-fg! fr fg fb)
-                (pen-bg! br bgg bb)
-                (term/write ch)
-                (vswap! buf assoc! [x y] app))
-              (when blank-off-world?
-                (at! col)
-                (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
-                (term/write " "))))
-          (recur (inc col)))))))
+              (vreset! next-col (inc col)))
+        out (with-out-str
+            (when (and (>= row (:y mr)) (< row (+ (:y mr) (:h mr))))
+              (loop [col (max c0 (:x mr))]
+                (when (< col (min c1 (+ (:x mr) (:w mr))))
+                  (let [x (+ cx (- col (:x mr)))]
+                    (if (and (>= x 0) (< x width) (>= y 0) (< y height))
+                      (let [visible (contains? fov [x y])
+                            app (tile-appearance x y
+                                                 (when visible (terrain/tget terrain width x y))
+                                                 visible (get memory [x y])
+                                                 (when visible (light-of world x y))
+                                                 (when visible (get stains [x y]))
+                                                 (when visible (get gases [x y])))
+                            [ch fr fg fb br bgg bb] app]
+                        (at! col)
+                        (pen-fg! fr fg fb)
+                        (pen-bg! br bgg bb)
+                        (term/write ch)
+                        (vswap! buf assoc! [x y] app))
+                      (when blank-off-world?
+                        (at! col)
+                        (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
+                        (term/write " "))))
+                  (recur (inc col))))))]
+    (when (seq out) (term/write out))))
 
 (defn render-map [world r]
   (pen-reset!)   ; start of a contiguous penned batch (see sgr-pen)
-    ;; render-map is the full-repaint path (render-full, camera shift, floor
-    ;; change, resize). Drop the appearance buffer so every cell redraws over the
-    ;; freshly-blanked/scrolled screen; it repopulates as we draw. The FOV-delta
-    ;; path never calls render-map, so there the buffer persists and the diff runs.
-    (reset! cell-appearance {})
-    ;; Every cell is drawn here, so draw-cell!'s diff and per-cell cursor move
-    ;; are pure cost: write each row as one run (all tile glyphs are one column
-    ;; wide) and fill the buffer in one go at the end. Together with the memo
-    ;; above that roughly halves a camera shift's repaint (2026-12-18).
-    ;; Walk screen cells and translate back to world coords, so we cover the
-    ;; visible world window [cx, cx+w) × [cy, cy+h) (clamped to the map). The
-    ;; old world-origin range [0, w) × [0, h) missed every on-screen cell once
-    ;; the camera scrolled (cx/cy > 0), leaving narrow viewports with entities
-    ;; drawn but no terrain.
-    (let [buf (volatile! (transient {}))]
-      (dotimes [sy (:h r)]
-        (draw-map-row! world r (+ (:y r) sy) (:x r) (+ (:x r) (:w r)) false buf)
-        ;; Hands the thread back when the arrival captures a frame under the
-        ;; descent (capture-frame); a no-op otherwise. What it draws moves the
-        ;; cursor, which is why each row starts with a move.
-        (gt/tick! :render-row))
-      (reset! cell-appearance (persistent! @buf))))
+  ;; render-map is the full-repaint path (render-full, camera shift, floor
+  ;; change, resize). Drop the appearance buffer so every cell redraws over the
+  ;; freshly-blanked/scrolled screen; it repopulates as we draw. The FOV-delta
+  ;; path never calls render-map, so there the buffer persists and the diff runs.
+  (reset! cell-appearance {})
+  ;; Every cell is drawn here, so draw-cell!'s diff and per-cell cursor move
+  ;; are pure cost: write each row as one run (all tile glyphs are one column
+  ;; wide) and fill the buffer in one go at the end. Together with the memo
+  ;; above that roughly halves a camera shift's repaint (2026-12-18).
+  ;; Walk screen cells and translate back to world coords, so we cover the
+  ;; visible world window [cx, cx+w) × [cy, cy+h) (clamped to the map). The
+  ;; old world-origin range [0, w) × [0, h) missed every on-screen cell once
+  ;; the camera scrolled (cx/cy > 0), leaving narrow viewports with entities
+  ;; drawn but no terrain.
+  (let [buf (volatile! (transient {}))]
+    (dotimes [sy (:h r)]
+      (draw-map-row! world r (+ (:y r) sy) (:x r) (+ (:x r) (:w r)) false buf)
+      ;; Hands the thread back when the arrival captures a frame under the
+      ;; descent (capture-frame); a no-op otherwise. What it draws moves the
+      ;; cursor, which is why each row starts with a move.
+      (gt/tick! :render-row))
+    (reset! cell-appearance (persistent! @buf))))
 
 (defn entity-z-priority
   "Z-order weight for entities sharing a cell — higher wins.
