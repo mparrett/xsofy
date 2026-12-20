@@ -116,6 +116,17 @@
                     (recur (next cs) [(+ col (count s)) row] f b)))))]
     (when (seq out) (term/write out))))
 
+(defmacro write-once
+  "Run body with its terminal output collected, then send it in one write.
+   The web shell's xterm.js ignores the sync mode with-frame opens, and on
+   wasm each term call is its own Go-to-JS crossing, so a panel drawn with a
+   few hundred calls showed half-drawn for a paint or more. Under
+   capture-frame, which redefines the term fns, nothing is collected and
+   nothing extra is written. Not for code that animates as it runs."
+  [& body]
+  `(let [out# (with-out-str ~@body)]
+     (when (seq out#) (term/write out#))))
+
 (defn clear-screen
   "Paint the whole tw×th screen the dark background colour, as one synced frame."
   [tw th]

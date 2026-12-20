@@ -4,7 +4,8 @@
             [xsofy.input :as input]
             [clojure.string :as str]
             [xsofy.util :as u]
-            [xsofy.audio :as audio]))
+            [xsofy.audio :as audio]
+            [xsofy.screenfx :as sfx]))
 
 ;; --- Timing ---
 ;; Shared frame/animation pause. Floors the delay under wasm so the event loop
@@ -509,15 +510,18 @@
                                    (let [w' (audio/cues! (input w (if (= payload :eof) nil payload)))]
                                      (if (= (:screen w') from) w' (reduced w')))
                                    w)))
+                   ;; one write per paint: a panel drawn call by call showed
+                   ;; half-drawn on the web (see sfx/write-once)
                    :render   (fn [w]
                                (let [size    (size-fn)
                                      resized (not= size @painted)]
-                                 (when resized
-                                   (reset! painted size)
-                                   (when background! (background! w)))
-                                 (when (or resized (not (identical? w @shown)))
-                                   (reset! shown w)
-                                   (render! w))))
+                                 (sfx/write-once
+                                   (when resized
+                                     (reset! painted size)
+                                     (when background! (background! w)))
+                                   (when (or resized (not (identical? w @shown)))
+                                     (reset! shown w)
+                                     (render! w)))))
                    :frame-ms frame-ms})]
      (audio/menu! (:screen w))
      w)))

@@ -2676,6 +2676,7 @@
       (reset! open-panel-rect nil)
       (reset! sidebar-drawn nil)
       (sfx/with-frame
+       (sfx/write-once
         (ui/apply-bg ui/bg)
         (ui/apply-fg ui/bg)
         (dotimes [i (:h rect)]
@@ -2687,7 +2688,7 @@
                        [:log render-log] [:status render-status]]]
           (when-let [pr (get panels k)]
             (when (overlaps? pr rect) (f world pr))))
-        (render-dirty world prev-world)))
+        (render-dirty world prev-world))))
     (render-full world)))
 (defn erase-prompt!
   "Take down a bottom-row prompt (render-hazard-prompt) and bring the screen
