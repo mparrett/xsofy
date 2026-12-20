@@ -528,11 +528,16 @@
                    (if (= r :done)
                      (render/mark-death-drawn! world tw th)
                      (render/reset-death-screen!)))
-               result (loop []
+               ;; the runes are scattered once per size and kept across the
+               ;; message log: re-scattering on its close made them jump
+               result (loop [prev nil]
                         (let [[tw th] (or (term/size) [tw th])
+                              runes (if (= (:size prev) [tw th])
+                                      (:runes prev)
+                                      (render/death-runes world tw th))
                               r (ui/run-loop
                                   {:sources  [(ui/input-source ui/raw-key->event) (ui/clock-source 0)]
-                                   :state    {:frame 0 :size [tw th] :runes (render/death-runes world tw th)}
+                                   :state    {:frame 0 :size [tw th] :runes runes}
                                    :step     step
                                    :render   (fn [st] (render/render-death-screen world (:runes st) (:frame st)))
                                    :frame-ms 120})]
@@ -542,8 +547,8 @@
                                                ;; the scene under the log: already up on
                                                ;; entry; redrawn at the new size on a resize
                                                {:background! (fn [& _] (render/render-death-screen world [] 0))})
-                                (render/reset-death-screen!)
-                                (recur))
+                                (render/close-death-panel! world)
+                                (recur {:size [tw th] :runes runes}))
                             r)))]
            (cond
              (= result :new-game)

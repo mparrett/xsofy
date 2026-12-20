@@ -2194,25 +2194,35 @@
 
 (defn reset-death-screen! [] (reset! death-drawn nil))
 
-(defn- draw-scene! [{:keys [cells]} tw th]
-  (ui/apply-bg ui/bg)
-  (ui/apply-fg ui/bg)
-  (dotimes [y th]
-    (term/move-cursor 1 (inc y))
-    (term/write (apply str (repeat tw " "))))
-  ;; row by row, a cursor move and colour change per run of like cells
-  (doseq [y (range th)]
-    (let [xs (sort (keep (fn [[[x yy] _]] (when (= yy y) x)) cells))]
-      (loop [xs xs prev-x -2 pen nil]
-        (when-let [x (first xs)]
-          (let [[ch fg cbg] (get cells [x y])
-                p [fg cbg]]
-            (when (not= x (inc prev-x)) (term/move-cursor (inc x) (inc y)))
-            (when (not= p pen)
-              (let [[r g b] fg [br bgc bb] cbg]
-                (term/set-fg r g b) (term/set-bg br bgc bb)))
-            (term/write ch)
-            (recur (rest xs) x p)))))))
+(def ^:private scene-blank [" " ui/bg ui/bg])
+
+(defn- scene-cells
+  "write-cells! entries for the scene's cells in terminal rect `r` (1-based),
+   blank where the scene has nothing."
+  [cells r]
+  (for [row (range (:y r) (+ (:y r) (:h r)))
+        col (range (:x r) (+ (:x r) (:w r)))
+        :let [[ch fg bg] (get cells [(dec col) (dec row)] scene-blank)]]
+    [col row ch fg bg]))
+
+(defn- draw-scene!
+  "Paint the whole screen with the scene, every cell in one write. Blanking
+   the screen first and then drawing showed a black frame on the web, where
+   xterm.js parses a large write across several paints."
+  [{:keys [cells]} tw th]
+  (sfx/write-cells! (scene-cells cells {:x 1 :y 1 :w tw :h th})))
+
+(defn close-death-panel!
+  "Take down the panel (the message log) covering the death screen: put back
+   only the scene under it, in one write. The runes come back on the next
+   tick. With no panel recorded, the next render redraws the whole scene."
+  [world]
+  (if-let [r @open-panel-rect]
+    (let [[tw th] (term-dims)]
+      (reset! open-panel-rect nil)
+      (sfx/with-frame
+        (sfx/write-cells! (scene-cells (:cells (death-scene world tw th)) r))))
+    (reset-death-screen!)))
 
 (defn render-death-screen
   "Draw the death screen: the whole scene only when it isn't already up (a
@@ -2226,13 +2236,10 @@
         (draw-scene! (death-scene world tw th) tw th)
         (reset! death-drawn {:size [tw th] :world world}))
       ;; no background behind a rune: a tinted cell showed as a dim box
-      (term/set-bg 10 10 10)
-      (doseq [r runes]
-        (let [b (max 0.1 (sfx/rune-brightness (:phase r) frame))
-              [cr cg cb] (:color r)]
-          (term/move-cursor (:x r) (:y r))
-          (term/set-fg (int (* cr b)) (int (* cg b)) (int (* cb b)))
-          (term/write (:glyph r)))))))
+      (sfx/write-cells!
+        (for [r runes
+              :let [b (max 0.1 (sfx/rune-brightness (:phase r) frame))]]
+          [(:x r) (:y r) (:glyph r) (mapv #(int (* % b)) (:color r)) ui/bg])))))
 
 ;; --- Death fade ---
 ;; The way into the death screen: the dungeon holds a moment, darkness closes
@@ -2669,6 +2676,7 @@
       (reset! open-panel-rect nil)
       (reset! sidebar-drawn nil)
       (sfx/with-frame
+       (sfx/write-once
         (ui/apply-bg ui/bg)
         (ui/apply-fg ui/bg)
         (dotimes [i (:h rect)]
@@ -2680,7 +2688,7 @@
                        [:log render-log] [:status render-status]]]
           (when-let [pr (get panels k)]
             (when (overlaps? pr rect) (f world pr))))
-        (render-dirty world prev-world)))
+        (render-dirty world prev-world))))
     (render-full world)))
 (defn erase-prompt!
   "Take down a bottom-row prompt (render-hazard-prompt) and bring the screen
