@@ -197,7 +197,10 @@
   ([runes title subtitle tw th frame seed]
    (draw-frame runes title subtitle tw th frame seed (* frame title-frame-ms)))
   ([runes title subtitle tw th frame seed elapsed-ms]
+  ;; each frame goes out as one write: drawn call by call it was ~2,400
+  ;; Go-to-JS crossings a second on the web (probes/crossings.py, 2026-12-20)
   (sfx/with-frame
+  (sfx/write-once
   (let [runes-fade (ramp elapsed-ms title-runes-in-ms)
         in-moat? (in-text-moat? title subtitle seed tw th)]
     ;; draw pulsing runes — each redraws only its own cell; skip any inside the
@@ -224,7 +227,7 @@
     (let [pf (ramp elapsed-ms title-prompt-in-ms)]
       (draw-title-text {:title title :subtitle subtitle :seed seed} tw th
                        (ramp elapsed-ms title-text-in-ms) pf pf
-                       (sfx/rune-brightness 0 frame) false))))))
+                       (sfx/rune-brightness 0 frame) false)))))))
 
 (defn show-title-screen
   "Run the title screen until a key, and return {:title :scheme :rng :handoff}.
@@ -492,7 +495,9 @@
 (def ^:private full-out {:runes 1.0 :label 1.0 :msg 1.0})
 
 (defn- draw-descent-frame [ctx frame]
-  (sfx/with-frame (draw-descent! ctx frame full-out)))
+  ;; one write per frame: call by call the descent was ~10k Go-to-JS
+  ;; crossings a second on the web (probes/crossings.py, 2026-12-20)
+  (sfx/with-frame (sfx/write-once (draw-descent! ctx frame full-out))))
 
 (defn- ramp-in
   "0 before `from`, 1 after `from`+`len`, linear between; a step when len is 0."
@@ -537,13 +542,14 @@
           (reset! arrived? true)
           (when on-arrive (on-arrive)))
         (sfx/with-frame
-          ;; One frame past the descent's fade, so its cells end on background.
-          (when (< t (+ descent-ms (* 2 descent-frame-ms)))
-            (draw-descent! ctx frame
-                           {:runes (- 1.0 (ramp-in t 0 runes-out))
-                            :msg (- 1.0 (ramp-in t 0 text-len))
-                            :label (- 1.0 (ramp-in t label-lag text-len))}))
-          (draw-cells! cells (if (>= t total) (constantly 1.0) part-f)))
+          (sfx/write-once
+            ;; One frame past the descent's fade, so its cells end on background.
+            (when (< t (+ descent-ms (* 2 descent-frame-ms)))
+              (draw-descent! ctx frame
+                             {:runes (- 1.0 (ramp-in t 0 runes-out))
+                              :msg (- 1.0 (ramp-in t 0 text-len))
+                              :label (- 1.0 (ramp-in t label-lag text-len))}))
+            (draw-cells! cells (if (>= t total) (constantly 1.0) part-f))))
         (when (< t total)
           (sfx/pause! (long (max 1 (- descent-frame-ms (- (elapsed-ms t0) t)))))
           (recur (inc frame)))))
