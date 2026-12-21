@@ -317,7 +317,9 @@
   ;; marking the scene drawn afterwards is true; and every screen cell went
   ;; dark first, so nothing of the game is left behind it
   (let [tw 80 th 24
-        {:keys [events total]} (render/death-fade-plan dead-world tw th)
+        plan (render/death-fade-plan dead-world tw th)
+        events (render/death-fade-events plan)
+        total (:total plan)
         {:keys [cells]} (render/death-scene dead-world tw th)
         last-write (reduce (fn [m [_ col row ch fg bg]] (assoc m [(dec col) (dec row)] [ch fg bg]))
                            {} events)]
@@ -339,7 +341,7 @@
         live (world/make-world 79 30 12345)
         _ (with-out-str (render/render-full live))
         plan (render/death-fade-plan (update live :entities dissoc :player) tw th)
-        old-events (vec (sort-by first (concat (:events plan)
+        old-events (vec (sort-by first (concat (render/death-fade-events plan)
                                                (for [[t k] steps [col row ch fg bg] (:flicker plan)]
                                                  [t col row ch (dim fg k) (dim bg k)]))))
         screen (atom {})
@@ -368,7 +370,7 @@
       (reset! render/last-camera {:cx 10 :cy 4 :depth 5 :rw (:w r0) :rh (:h r0)})
       (reset! render/last-player-drawn {:pos [12 6] :app app})
       (let [[pc pr] (render/map-cell (assoc r0 :cx 10 :cy 4) 12 6)
-            {:keys [events]} (render/death-fade-plan dead-world tw th)
+            events (render/death-fade-events (render/death-fade-plan dead-world tw th))
             at-player (filter (fn [[_ c r ch]] (and (= c pc) (= r pr) (= ch "@"))) events)]
         (is (not= [pc pr] [(quot tw 2) (quot th 2)]))
         (is (seq at-player)))
