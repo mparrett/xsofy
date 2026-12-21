@@ -2354,9 +2354,10 @@
         (render-sidebar (assoc-in world [:entities :player] (assoc-in p [:body :hp] 0)) r)))))
 
 (defn death-fade-plan
-  "Every write the fade makes on a tw x th terminal, as [ms col row ch fg bg]
-   sorted by time (terminal coordinates, 1-based), plus :total ms. Built once
-   per death; render-death-fade! plays it back."
+  "Every write the fade makes on a tw x th terminal, filed by the ms it is due
+   (rounded up) under :slots, each [col row ch fg bg] (1-based), plus the
+   room's cells for the flicker (:flicker) and :total ms. Built once per death;
+   render-death-fade! plays it back."
   [world tw th]
   (let [{:keys [flash out linger beat in ramp] :as ms} death-fade-ms
         ;; the dungeon holds still after the flash, then the dark closes in
@@ -2383,18 +2384,6 @@
                      (for [cx [gx0 (+ gx0 gw -1)] cy [gy0 (+ gy0 gh -1)]]
                        (math/sqrt (+ (* (- cx pc) (- cx pc) 0.25) (* (- cy pr) (- cy pr))))))
         dark [" " ui/bg ui/bg]
-        out-events
-        (for [col (range 1 (inc tw)) row (range 1 (inc th))
-              :when (not (and (= col pc) (= row pr)))
-              :let [d (/ (math/sqrt (+ (* (- col pc) (- col pc) 0.25) (* (- row pr) (- row pr)))) max-d)
-                    ;; outer cells first; the noise roughens the closing edge
-                    gone (+ (* 0.85 (- 1 (min 1.0 (* d 1.15)))) (* (rand) 0.12))
-                    app (get drawn [col row])]
-              e (cond-> [(into [(+ hold (* out gone)) col row] dark)]
-                  app (conj (let [[ch fg bg] (app->cell app)]
-                              [(+ hold (* out (max 0 (- gone 0.06)))) col row ch
-                               (toward-bg fg 0.45) (toward-bg bg 0.45)])))]
-          e)
         [pch pfg pbg] (or (some->> player (entity-appearance world mr) app->cell)
                           (some-> (:app seen) app->cell)
                           ["@" [255 220 80] ui/bg])
@@ -2431,15 +2420,70 @@
         flicker (vec (for [[[col row] [ch fg bg]] (concat (map (fn [[c app]] [c (app->cell app)]) drawn)
                                                           panel-cells)
                            :when (not (and (= col pc) (= row pr)))]
-                       [col row ch fg bg]))
-        in-events (fade-in-events (death-scene world tw th) tw th t-in ms)]
+                       [col row ch fg bg]))]
     ;; sort-by is stable: at a shared ms, the flash's @ write stays ahead of
     ;; the map's, and the map's ahead of the close-in's
-    {:events (vec (sort-by first (concat flash-events out-events linger-events in-events)))
-     :flicker flicker
-     :total (+ t-in in ramp)
-     :i (atom 0)
-     :step (atom -1)}))
+    ;; Writes are filed by the ms they are due (rounded up), not sorted, and
+    ;; only what the flash needs is made before it: making ~29k write records
+    ;; up front was the pause between the killing blow and the flash. Within
+    ;; a slot writes keep the order flash, close-in, linger, fade-in, and a
+    ;; cell's own writes are filed in time order, so every frame ends the same.
+    (let [total (+ t-in in ramp)
+          file (fn [slots t cell]
+                 (let [ms (min total (long (math/ceil t)))]
+                   (assoc! slots ms (conj (nth slots ms) cell))))
+          file-events (fn [slots events] (reduce (fn [s [t & cell]] (file s t (vec cell))) slots events))
+          slots (file-events (transient (vec (repeat (inc total) []))) flash-events)
+          ;; the close-in: every cell but the @ goes dark, outer cells first,
+          ;; noise roughening the closing edge; a map cell dims just before,
+          ;; filed as [col row appearance] and coloured when it is drawn
+          slots (loop [col 1 row 1 s slots]
+                  (cond
+                    (> col tw) s
+                    (> row th) (recur (inc col) 1 s)
+                    (and (= col pc) (= row pr)) (recur col (inc row) s)
+                    :else
+                    (let [d (/ (math/sqrt (+ (* (- col pc) (- col pc) 0.25) (* (- row pr) (- row pr)))) max-d)
+                          gone (+ (* 0.85 (- 1 (min 1.0 (* d 1.15)))) (* (rand) 0.12))
+                          app (get drawn [col row])
+                          s (if app (file s (+ hold (* out (max 0 (- gone 0.06)))) [col row app]) s)]
+                      (recur col (inc row) (file s (+ hold (* out gone)) (into [col row] dark))))))
+          slots (file-events slots linger-events)]
+      {:slots (atom (persistent! slots))
+       :flicker flicker
+       :total total
+       ;; the scene's fade-in, built on the first frame of the beat of black
+       ;; before it (fade-in!), where a hitch can't be seen
+       :fade-in {:at (+ hold out linger) :t-in t-in :world world :tw tw :th th :ms ms
+                 :file file-events :built (atom false)}
+       :i (atom -1)
+       :step (atom -1)})))
+
+(defn- fade-in!
+  "File the scene's fade-in into `plan` once `elapsed` reaches the beat."
+  [plan elapsed]
+  (let [{:keys [at t-in world tw th ms file built]} (:fade-in plan)]
+    (when (and (>= elapsed at) (not @built))
+      (reset! built true)
+      (swap! (:slots plan)
+             (fn [slots] (persistent! (file (transient slots)
+                                            (fade-in-events (death-scene world tw th) tw th t-in ms))))))))
+
+(defn- slot-cell
+  "A filed write as [col row ch fg bg]: a close-in dim is filed as
+   [col row appearance] and coloured here."
+  [c]
+  (if (= 3 (count c))
+    (let [[col row app] c
+          [ch fg bg] (app->cell app)]
+      [col row ch (toward-bg fg 0.45) (toward-bg bg 0.45)])
+    c))
+
+(defn death-fade-events
+  "The plan's writes in the order they are made, as [ms col row ch fg bg]."
+  [plan]
+  (fade-in! plan (:total plan))
+  (vec (apply concat (map-indexed (fn [ms cells] (map #(into [ms] (slot-cell %)) cells)) @(:slots plan)))))
 
 (defn- flicker-cells
   "The room at the flicker step due by `elapsed`, if it is a step not yet
@@ -2455,19 +2499,19 @@
 (defn render-death-fade!
   "Make every write in `plan` due by `elapsed` ms that isn't made yet."
   [plan elapsed]
-  (let [events (:events plan)
-        n (count events)]
+  (fade-in! plan elapsed)
+  (let [slots @(:slots plan)
+        from (inc @(:i plan))
+        to (min (long elapsed) (dec (count slots)))]
     (sfx/with-frame
-      (loop [i @(:i plan) due (transient [])]
-        (if (and (< i n) (<= (first (nth events i)) elapsed))
-          (recur (inc i) (conj! due (subvec (nth events i) 1)))
-          ;; the room's flicker first: the close-in's edge then dims and
-          ;; darkens cells over it, and the @ is never part of it
-          (do (sfx/write-cells! (concat (flicker-cells plan elapsed) (persistent! due)))
-              (reset! (:i plan) i)))))))
+      ;; the room's flicker first: the close-in's edge then dims and darkens
+      ;; cells over it, and the @ is never part of it
+      (sfx/write-cells! (concat (flicker-cells plan elapsed)
+                                (map slot-cell (apply concat (map #(nth slots %) (range from (inc to)))))))
+      (when (>= to from) (reset! (:i plan) to)))))
 
 (defn death-fade-done? [plan elapsed]
-  (and (>= @(:i plan) (count (:events plan))) (>= elapsed (:total plan))))
+  (and (>= @(:i plan) (dec (count @(:slots plan)))) (>= elapsed (:total plan))))
 
 (defn mark-death-drawn!
   "The fade has left the whole scene up: tell render-death-screen not to
