@@ -2424,18 +2424,33 @@
                                                         (>= y (:y r)) (< y (+ (:y r) (:h r)))))
                                            panels))]
                       [c [ch fg bg]])
-        dark-events
-        (for [[[col row] [ch fg bg]] (concat (map (fn [[c app]] [c (app->cell app)]) drawn)
-                                             panel-cells)
-              :when (not (and (= col pc) (= row pr)))
-              [t k] death-dark-steps]
-          [t col row ch (toward-bg fg k) (toward-bg bg k)])
+        ;; the flicker under the blink: the same few brightness steps for the
+        ;; whole room at once, so playback applies them per frame rather than
+        ;; storing every cell at every step (that was ~20k of the plan's ~29k
+        ;; writes, and most of the pause before the flash)
+        flicker (vec (for [[[col row] [ch fg bg]] (concat (map (fn [[c app]] [c (app->cell app)]) drawn)
+                                                          panel-cells)
+                           :when (not (and (= col pc) (= row pr)))]
+                       [col row ch fg bg]))
         in-events (fade-in-events (death-scene world tw th) tw th t-in ms)]
     ;; sort-by is stable: at a shared ms, the flash's @ write stays ahead of
     ;; the map's, and the map's ahead of the close-in's
-    {:events (vec (sort-by first (concat flash-events dark-events out-events linger-events in-events)))
+    {:events (vec (sort-by first (concat flash-events out-events linger-events in-events)))
+     :flicker flicker
      :total (+ t-in in ramp)
-     :i (atom 0)}))
+     :i (atom 0)
+     :step (atom -1)}))
+
+(defn- flicker-cells
+  "The room at the flicker step due by `elapsed`, if it is a step not yet
+   drawn; else nil."
+  [plan elapsed]
+  (let [due (dec (count (take-while #(<= (first %) elapsed) death-dark-steps)))]
+    (when (> due @(:step plan))
+      (reset! (:step plan) due)
+      (let [k (second (nth death-dark-steps due))]
+        (map (fn [[col row ch fg bg]] [col row ch (toward-bg fg k) (toward-bg bg k)])
+             (:flicker plan))))))
 
 (defn render-death-fade!
   "Make every write in `plan` due by `elapsed` ms that isn't made yet."
@@ -2446,7 +2461,9 @@
       (loop [i @(:i plan) due (transient [])]
         (if (and (< i n) (<= (first (nth events i)) elapsed))
           (recur (inc i) (conj! due (subvec (nth events i) 1)))
-          (do (sfx/write-cells! (persistent! due))
+          ;; the room's flicker first: the close-in's edge then dims and
+          ;; darkens cells over it, and the @ is never part of it
+          (do (sfx/write-cells! (concat (flicker-cells plan elapsed) (persistent! due)))
               (reset! (:i plan) i)))))))
 
 (defn death-fade-done? [plan elapsed]

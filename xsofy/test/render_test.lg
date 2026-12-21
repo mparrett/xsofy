@@ -3,6 +3,7 @@
             [xsofy.render :as render]
             [xsofy.ui :as ui]
             [xsofy.screenfx :as screenfx]
+            [xsofy.world :as world]
             [clojure.string :as cstr]))
 
 ;; --- Synchronized output (DEC 2026), shared in xsofy.screenfx ---
@@ -325,6 +326,36 @@
     (is (= (count last-write) (* tw th)))
     (is (every? (fn [[xy cell]] (= (get last-write xy) cell)) cells))
     (is (every? (fn [[xy [ch]]] (or (contains? cells xy) (= ch " "))) last-write))))
+
+;; The flicker under the blink is applied per frame (render-death-fade!) rather
+;; than stored as writes. Played at 30 ms frames, the screen after every frame
+;; must match playing the old full list: the events plus every room cell at
+;; every flicker step.
+(deftest death-fade-flicker-plays-like-the-old-list
+  (let [tw 80 th 24
+        steps @#'render/death-dark-steps
+        dim @#'render/toward-bg
+        ;; a world the game has drawn, so the fade has a room to flicker
+        live (world/make-world 79 30 12345)
+        _ (with-out-str (render/render-full live))
+        plan (render/death-fade-plan (update live :entities dissoc :player) tw th)
+        old-events (vec (sort-by first (concat (:events plan)
+                                               (for [[t k] steps [col row ch fg bg] (:flicker plan)]
+                                                 [t col row ch (dim fg k) (dim bg k)]))))
+        screen (atom {})
+        frames (range 0 (+ (:total plan) 60) 30)]
+    (is (seq (:flicker plan)))
+    (with-redefs [xsofy.screenfx/write-cells!
+                  (fn [cells] (doseq [[col row ch fg bg] cells] (swap! screen assoc [col row] [ch fg bg])))]
+      (let [new-screens (mapv (fn [ms] (render/render-death-fade! plan ms) @screen) frames)
+            old-screens (loop [[ms & more] frames i 0 scr {} out []]
+                          (if-not ms
+                            out
+                            (let [j (loop [j i] (if (and (< j (count old-events)) (<= (first (nth old-events j)) ms)) (recur (inc j)) j))
+                                  scr (reduce (fn [m [_ col row ch fg bg]] (assoc m [col row] [ch fg bg]))
+                                              scr (subvec old-events i j))]
+                              (recur more j scr (conj out scr)))))]
+        (is (= (count (filter false? (map = new-screens old-screens))) 0))))))
 
 (deftest death-fade-closes-on-where-the-player-was-drawn
   ;; a killed player is removed from the world, so the fade must find it from
