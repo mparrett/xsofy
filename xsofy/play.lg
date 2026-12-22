@@ -3,7 +3,10 @@
    (xsofy.ui). Extracted from main so it is testable without launching the
    game (requiring xsofy.main runs -main)."
   (:require [term]
+            [js]
+            [os]
             [xsofy.world :as world]
+            [xsofy.screenfx :as screenfx]
             [xsofy.render :as render]
             [xsofy.ui :as ui]
             [xsofy.ui-bridge :as bridge]
@@ -105,6 +108,42 @@
                   (render/animate-vfx! new-world (:map panels))))))
         (assoc state :world (dissoc new-world :vfx :sfx) :size cur-size)))))
 
+(defn tick-ms
+  "Continuous-turn mode (spike, 2026-12-21): when no key comes for this many
+   ms, a turn passes on its own. ?tick=<ms> on the web, XSOFY_TICK natively;
+   nil (off) when unset or under 100."
+  []
+  (let [s (or (js/url-param "tick") (os/getenv "XSOFY_TICK"))
+        n (when (and s (pos? (count s))) (read-string s))]
+    (when (and (integer? n) (>= n 100)) n)))
+
+(def ^:private meter-cells 10)
+
+(defn- draw-tick-meter!
+  "The time to the next automatic turn, as [=====.....] at the right end of
+   the status line. Returns how full it is drawn, so it redraws only on change."
+  [st now]
+  (let [tm (:tick-ms st)
+        filled (min meter-cells (quot (* meter-cells (- now (:turn-at st))) tm))]
+    (if (= filled (:meter st))
+      st
+      (let [[tw th] (or (term/size) [ui/game-width ui/game-height])
+            r (:status (ui/layout tw th))]
+        (when r
+          (screenfx/with-frame
+            (ui/write-at r (- (:w r) meter-cells 2) 0
+                         (str "[" (apply str (repeat filled "=")) (apply str (repeat (- meter-cells filled) ".")) "]")
+                         [150 140 110] ui/bg)))
+        (assoc st :meter filled)))))
+
+(defn- note-turn
+  "After play-advance: when a turn passed, restart the continuous-turn clock
+   from now, so a key never has an automatic turn land right behind it."
+  [r world now]
+  (if (or (reduced? r) (= (:turn (:world r)) (:turn world)))
+    r
+    (assoc r :turn-at now :meter nil)))
+
 (defn play-step
   "The play loop's scan. [:action] dispatches an explicit key (cancelling any
    auto-mode first); [:tick] advances ambient :ui and, if auto-moving, dispatches
@@ -119,9 +158,10 @@
   (let [[tag payload] ev
         world (:world state)]
     (case tag
-      :action (play-advance state
-                            (dissoc world :resting :running-dir :autoexploring :auto-target)
-                            payload)
+      :action (note-turn (play-advance state
+                                        (dissoc world :resting :running-dir :autoexploring :auto-target)
+                                        payload)
+                         world (ui/millis))
       :tick (let [st (update-in state [:ui :frame] (fn [f] (inc (or f 0))))
                   ak (auto-key-for world)
                   sz (term/size)]
@@ -129,12 +169,18 @@
               (when (render/hp-bar-animating?) (render/animate-hp-bar! world))
               (when (render/enemy-bars-animating?) (render/animate-enemy-bars! world))
               (when (render/log-line-due?) (render/release-log-line! world))
-              (cond
-                ak (play-advance st world ak)
-                (or (:redraw? st) (and sz (not= sz (:size st))))
-                (do (render/render-full world)
-                    (assoc st :size sz :redraw? false))
-                :else st))
+              (let [now (ui/millis)
+                    tm (:tick-ms st)]
+                (cond
+                  ak (note-turn (play-advance st world ak) world now)
+                  ;; continuous-turn mode: no key in time, so the turn passes
+                  (and tm (>= (- now (:turn-at st)) tm))
+                  (note-turn (play-advance st world :pass) world now)
+                  (or (:redraw? st) (and sz (not= sz (:size st))))
+                  (do (render/render-full world)
+                      (assoc st :size sz :redraw? false :meter nil))
+                  tm (draw-tick-meter! st now)
+                  :else st)))
       state)))
 
 (defn run-play-loop
@@ -150,7 +196,8 @@
                  (:pending-action world)
                  (conj (let [once (atom [[:action (:pending-action world)]])]
                          (fn [] (let [evs @once] (reset! once []) evs)))))
-     :state    {:world (dissoc world :pending-action) :size size :ui {:frame 0}}
+     :state    {:world (dissoc world :pending-action) :size size :ui {:frame 0}
+                :tick-ms (tick-ms) :turn-at (ui/millis)}
      :step     play-step
      :render   (fn [_])          ;; rendering is turn-aware; done in play-advance
      :frame-ms 30}))

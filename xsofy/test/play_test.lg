@@ -5,6 +5,7 @@
    ticks never touch :world, and an in-flight auto-mode advances one step per
    tick (cancelled by an explicit key in the same batch)."
   (:require [test :refer [deftest is testing]]
+            [term]
             [xsofy.world :as world]
             [xsofy.dispatch :as dispatch]
             [xsofy.play :as play]))
@@ -62,3 +63,51 @@
       (is (= (:seed ref) (:seed w)) "seed bit-identical")
       (is (= (:action-log ref) (:action-log w)) "action-log bit-identical")
       (is (= (:entities ref) (:entities w)) "entity state bit-identical"))))
+
+;; --- Continuous-turn mode (spike) ---
+;; ui/millis is pinned per step, so the clock is the test's.
+
+(defn- at-ms [ms st ev]
+  (let [r (atom nil)]
+    ;; a terminal size too: with none, a turn's effects lay out a nil screen
+    (with-redefs [xsofy.ui/millis (fn [] ms) term/size (fn [] [100 36])]
+      (with-out-str (reset! r (play/play-step st ev))))
+    @r))
+
+(defn- timed [w] (assoc (state w) :tick-ms 1000 :turn-at 0))
+
+(deftest continuous-turn-passes-when-no-key-comes
+  (let [w (world/make-world 79 30 4242)
+        before (at-ms 999 (timed w) [:tick 1])
+        after (at-ms 1000 (timed w) [:tick 2])]
+    (testing "before the interval the world is untouched"
+      (is (= (:turn w) (:turn (world-of before)))))
+    (testing "at the interval a turn passes, logged as :pass, and says nothing itself"
+      (is (= (inc (:turn w)) (:turn (world-of after))))
+      (is (= :pass (last (:action-log (world-of after)))))
+      (is (not-any? #(= "You wait." (if (map? %) (:msg %) %)) (:log (world-of after))))
+      (is (= 1000 (:turn-at after))))))
+
+(deftest a-key-restarts-the-continuous-clock
+  (testing "a key just before the deadline is the turn; no automatic one follows it"
+    (let [w (world/make-world 79 30 4242)
+          keyed (at-ms 900 (timed w) [:action :wait])
+          then (at-ms 1100 keyed [:tick 3])]
+      (is (= 900 (:turn-at keyed)))
+      (is (= (:turn (world-of keyed)) (:turn (world-of then))))
+      (is (= 1 (count (filter #{:pass} (:action-log (world-of (at-ms 1900 then [:tick 4])))))))))
+  (testing "a key that takes no turn leaves the clock alone"
+    (let [st (at-ms 500 (timed (world/make-world 79 30 4242)) [:action :unknown])]
+      (is (= 0 (:turn-at st))))))
+
+(deftest continuous-turns-replay
+  (testing "a run with automatic turns replays to the same world from its action log"
+    (let [w (world/make-world 79 30 4242)
+          final (reduce (fn [st [ms ev]] (at-ms ms st ev))
+                        (timed w)
+                        [[1000 [:tick 0]] [1500 [:action :left]] [2500 [:tick 1]] [3600 [:tick 2]]])
+          played (world-of final)
+          ref (reduce (fn [w a] (dispatch/dispatch w a)) w (drop (count (:action-log w)) (:action-log played)))]
+      ;; at 1000, then 2500 (an interval after the key at 1500), then 3600
+      (is (= 3 (count (filter #{:pass} (:action-log played)))))
+      (is (= (:entities ref) (:entities played))))))

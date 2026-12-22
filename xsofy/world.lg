@@ -2015,6 +2015,11 @@
                          (add-ticks :player move-cost)
                          (update :turn inc)
                          (log-msg "You wait."))
+              ;; continuous-turn mode's turn when no key came (xsofy.play):
+              ;; a wait that doesn't log, or every tick would add "You wait."
+              :pass  (-> world
+                         (add-ticks :player move-cost)
+                         (update :turn inc))
               :rest  (-> world
                          (add-ticks :player move-cost)
                          (update :turn inc)
