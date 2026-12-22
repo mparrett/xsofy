@@ -83,23 +83,35 @@
             (vnoise (- (* x 0.16) (* off 1.7)) (+ (* y 0.45) 7))
             (band ground y)))
 
-(defn- row-levels
-  "Mist steps for row y, x = 0 .. w-1, at strength `fade` (0..1)."
-  [ground w y off fade]
-  (let [a (noise-row w 0.07 off (+ (* y 0.22) (* off 0.05)))
-        b (noise-row w 0.16 (* off 1.7) (+ (* y 0.45) 7))
-        bnd (* (band ground y) fade)]
-    (mapv #(level-of %1 %2 bnd) a b)))
-
-;; the mist gathers over this long once the screen is up rather than being
-;; there at once (Matt, 2026-12-19)
-(def ^:private mist-fade-ms 3000)
+;; the mist gathers once the screen is up rather than being there at once
+;; (Matt, 2026-12-19), and patch by patch rather than everywhere together
+;; (2026-12-22): each cell eases in over mist-fade-ms, starting somewhere in
+;; the first mist-stagger-ms by a still, coarse noise, so neighbours come in
+;; close together and the mist rolls in in patches
+(def ^:private mist-fade-ms 1500)
+(def ^:private mist-stagger-ms 2500)
 
 (defn- fade-in
-  "The mist's strength `age` ms after the screen came up: eased from 0 to 1."
+  "A cell's mist strength `age` ms after its own start: eased from 0 to 1."
   [age]
   (let [f (min 1.0 (max 0.0 (/ (double age) mist-fade-ms)))]
     (* f f (- 3 (* 2 f)))))
+
+(defn- row-levels
+  "Mist steps for row y, x = 0 .. w-1, `age` ms after the screen came up."
+  [ground w y off age]
+  (let [a (noise-row w 0.07 off (+ (* y 0.22) (* off 0.05)))
+        b (noise-row w 0.16 (* off 1.7) (+ (* y 0.45) 7))
+        bnd (band ground y)]
+    (if (>= age (+ mist-fade-ms mist-stagger-ms))
+      (mapv #(level-of %1 %2 bnd) a b)
+      ;; only while it gathers: one more noise row, standing still, for when
+      ;; each cell starts (value noise sits near 0.5, so stretch its middle)
+      (let [starts (noise-row w 0.09 0.0 (+ (* y 0.3) 31))]
+        (mapv (fn [n1 n2 sn]
+                (let [s (min 1.0 (max 0.0 (/ (- sn 0.3) 0.4)))]
+                  (level-of n1 n2 (* bnd (fade-in (- age (* s mist-stagger-ms)))))))
+              a b starts)))))
 
 (defn- tint [c share]
   (mapv (fn [v m] (long (math/round (+ v (* (- m v) share))))) c mist-color))
@@ -217,9 +229,8 @@
         gusts (filterv #(< (- ms (:t0 %)) 6000) gusts)
         off (+ (:off st) (* (/ dt 1000.0) mist-speed (+ 1.0 (push gusts ms))))
         born (or (:born st) ms)
-        fade (fade-in (- ms born))
         st (assoc st :gusts gusts :next-gust next-at :off off :last-ms ms :born born)
-        rows (into {} (map (fn [y] [y (row-levels (:ground st) (:tw st) y off fade)])) (:mist-rows st))
+        rows (into {} (map (fn [y] [y (row-levels (:ground st) (:tw st) y off (- ms born))])) (:mist-rows st))
         mist (:mist st) tints (:tints st) old (:levels st)
         [levels changes]
         (loop [i 0 levels (transient []) changes (transient [])]
