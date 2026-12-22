@@ -405,3 +405,21 @@
                            (= (at [(dec x) 1]) "\\") (= (at [(inc x) 1]) "/")))
                     near)
           (str "two-armed V, seed " seed)))))
+
+(deftest death-runes-fade-in
+  ;; the runes fade in as the death screen first appears, then just pulse
+  (let [[tw th] (render/term-dims)
+        runes (render/death-runes dead-world tw th)
+        drawn (fn [ms]
+                (let [out (atom [])]
+                  (with-redefs [xsofy.screenfx/write-cells! (fn [cells] (swap! out into cells))]
+                    (with-out-str (render/render-death-screen dead-world runes ms)))
+                  (render/reset-death-screen!)
+                  ;; the scene is written the same way: keep only the runes' own writes
+                  (let [at (set (map (juxt :x :y :glyph) runes))]
+                    (filter (fn [[x y ch]] (contains? at [x y ch])) @out))))
+        peak (fn [cells] (reduce max 0 (mapcat #(nth % 3) cells)))]
+    (is (seq runes))
+    (is (= 0 (peak (drawn 0))) "dark on the first frame")
+    (is (< (peak (drawn 400)) (peak (drawn 3000))) "still rising part way in")
+    (is (pos? (peak (drawn 3000))))))
