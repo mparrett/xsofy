@@ -2257,6 +2257,7 @@
 ;; the runes' pulse runs off time at the pace it had when the screen ticked
 ;; every 120 ms; the screen now ticks every 60 for the mist
 (def ^:private rune-frame-ms 120)
+(def ^:private rune-fade-ms 1500)
 
 (defn render-death-screen
   "Draw the death screen: the whole scene only when it isn't already up (a
@@ -2283,7 +2284,11 @@
         (sfx/write-cells!
           (concat
             (for [r runes
-                  :let [b (max 0.1 (sfx/rune-brightness (:phase r) (quot ms rune-frame-ms)))]]
+                  :let [;; the runes fade in as the screen first appears
+                        ;; (Matt, 2026-12-22: they popped in); ms runs on
+                        ;; across the message log and resizes, so only once
+                        k (let [x (min 1.0 (/ ms (double rune-fade-ms)))] (* x x (- 3.0 (* 2.0 x))))
+                        b (* k (max 0.1 (sfx/rune-brightness (:phase r) (quot ms rune-frame-ms))))]]
               [(:x r) (:y r) (:glyph r) (mapv #(int (* % b)) (:color r)) ui/bg])
             (weather-changes! world runes tw th ms)))))))
 
