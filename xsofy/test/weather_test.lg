@@ -78,3 +78,14 @@
     (testing "no mist on the first frame, some by the time it has gathered"
       (is (zero? (misty-at [0])))
       (is (< (misty-at (range 0 600 60)) (misty-at (range 0 4000 60)))))))
+
+(deftest mist-gathers-in-patches
+  ;; part way in, some thick cells are already full while others are still
+  ;; clear: a single fade over the whole screen would thin them all together
+  (let [row-levels @#'xsofy.weather/row-levels
+        pairs (for [y (range 20 26)
+                    [mid full] (map vector (row-levels y 100 y 0.0 1800) (row-levels y 100 y 0.0 99999))
+                    :when (>= full 4)]
+                [mid full])]
+    (is (some (fn [[mid full]] (= mid full)) pairs) "some are in")
+    (is (some (fn [[mid _]] (zero? mid)) pairs) "some are still clear")))
