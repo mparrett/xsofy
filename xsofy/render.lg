@@ -2257,7 +2257,18 @@
 ;; the runes' pulse runs off time at the pace it had when the screen ticked
 ;; every 120 ms; the screen now ticks every 60 for the mist
 (def ^:private rune-frame-ms 120)
-(def ^:private rune-fade-ms 1500)
+(def ^:private rune-fade-ms 900)
+;; each rune starts its fade-in somewhere in this window, so they come in one
+;; by one rather than together (Matt, 2026-12-22)
+(def ^:private rune-stagger-ms 1800)
+
+(defn- rune-fade-in
+  "How far rune r has faded in, 0..1, `ms` into the death screen. Its start
+   comes from its position, not its pulse phase, so the two don't line up."
+  [r ms]
+  (let [start (* rune-stagger-ms (/ (mod (+ (* (:x r) 7919) (* (:y r) 104729)) 1000) 1000.0))
+        x (max 0.0 (min 1.0 (/ (- ms start) (double rune-fade-ms))))]
+    (* x x (- 3.0 (* 2.0 x)))))
 
 (defn render-death-screen
   "Draw the death screen: the whole scene only when it isn't already up (a
@@ -2287,7 +2298,7 @@
                   :let [;; the runes fade in as the screen first appears
                         ;; (Matt, 2026-12-22: they popped in); ms runs on
                         ;; across the message log and resizes, so only once
-                        k (let [x (min 1.0 (/ ms (double rune-fade-ms)))] (* x x (- 3.0 (* 2.0 x))))
+                        k (rune-fade-in r ms)
                         b (* k (max 0.1 (sfx/rune-brightness (:phase r) (quot ms rune-frame-ms))))]]
               [(:x r) (:y r) (:glyph r) (mapv #(int (* % b)) (:color r)) ui/bg])
             (weather-changes! world runes tw th ms)))))))

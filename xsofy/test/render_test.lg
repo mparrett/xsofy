@@ -422,4 +422,8 @@
     (is (seq runes))
     (is (= 0 (peak (drawn 0))) "dark on the first frame")
     (is (< (peak (drawn 400)) (peak (drawn 3000))) "still rising part way in")
-    (is (pos? (peak (drawn 3000))))))
+    (is (pos? (peak (drawn 3000))))
+    (testing "one by one: part way in, some runes are lit and some still dark"
+      (let [lit (map #(pos? (reduce max (nth % 3))) (drawn 900))]
+        (is (some true? lit))
+        (is (some false? lit))))))
