@@ -260,7 +260,7 @@
    :theme-wait-ms 4000})
 
 (defn register-shots!
-  "Register xsofy's own patches (xsofy.sfx/custom-shots). Idempotent: a
+  "Register xsofy's own shots (xsofy.sfx/custom-shots). Idempotent: a
    re-registration replaces the patch. The offline renders call it too."
   []
   (when natives
@@ -377,7 +377,7 @@
       (call :trigger (sfx/arrival-shots :down seed delay-ms)))))
 
 (defn- turn-group
-  "A turn's shots tagged :turn (unless they carry a group already), so your
+  "A turn's triggers tagged :turn (unless they carry a group already), so your
    death can cut exactly them and leave its own sounds playing."
   [trs]
   (mapv #(update % :group (fn [g] (or g :turn))) trs))
@@ -389,7 +389,7 @@
   300)
 
 (defn flash-split
-  "A turn's shots -> [play-now held]. Held are the shots tagged `k`
+  "A turn's triggers -> [play-now held]. Held are the triggers tagged `k`
    (:on-flash, damage you took; :on-enemy-flash, a ranged blow you dealt;
    both xsofy.sfx), rebased to start at 0: they play when the bar flashes,
    which is after any projectile has landed, so their flight delay is
@@ -402,7 +402,7 @@
       (mapv #(-> % (dissoc k) (update :delay-ms (fn [d] (- (or d 0) at0)))) held)])))
 
 (defn- play-held!
-  "Play the shots held in `slot` of the state, once."
+  "Play the triggers held in `slot` of the state, once."
   [slot]
   (when-let [{:keys [trs]} (get @state slot)]
     (swap! state dissoc slot)
@@ -434,7 +434,7 @@
           (play-held! slot)))))
 
 (defn- flight-of
-  "The latest delay among the shots tagged `k`: when the last one lands."
+  "The latest delay among the triggers tagged `k`: when the last one lands."
   [trs k]
   (reduce max 0 (keep #(when (k %) (:delay-ms %)) trs)))
 

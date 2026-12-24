@@ -15,6 +15,9 @@
    pure, consumes no rng, and the emitted frame is fire-and-forget: a
    dropped or divergent sound can never touch world state.
 
+   A shot is a named patch; a trigger fires one. The *-shots functions here
+   return vectors of triggers, not shots.
+
    Trigger-map contract (consumed by undertone/trigger, through xsofy.audio):
      :shot      engine patch name (:footstep :hit :pluck)
      :note      absolute MIDI-ish note — used when pitch has no musical
