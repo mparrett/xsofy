@@ -525,6 +525,30 @@
         (is (= 0 (:send tr)) (str ev))
         (is (not-any? #(#{:verb :delay} (first %)) (get patches (:shot tr))) (str ev))))))
 
+(deftest the-first-descent-falls-and-lands-on-its-feet
+  (let [run (sfx/first-descent-shots)
+        fall (filter #(= :fall-string (:shot %)) run)
+        ;; a scale position to semitones, in the seven-note mood of floor 1
+        semis (fn [t] (+ (* 12 (:octave t)) (nth [0 2 3 5 7 9 10] (:degree t))))]
+    (testing "it is one group, apart from the turn's"
+      (is (every? #(= :descent (:group %)) run)))
+    (testing "it opens on the game's own footstep"
+      (is (= :step-pat (:shot (first run)))) (is (zero? (:delay-ms (first run)))))
+    (testing "the string falls, slows and fades"
+      (is (apply > (map semis fall)))
+      (is (apply > (map :gain fall)))
+      (is (apply < (map - (map :delay-ms (rest fall)) (map :delay-ms fall)))))
+    (testing "the tuned part follows the key, so it fits the theme it plays under"
+      (is (not-any? :note fall))
+      (is (not-any? :note (filter #(= :fall-drone (:shot %)) run))))
+    (testing "nothing passes undertone's gain cap"
+      (is (every? #(<= (:gain %) 4) run))))
+  (testing "the landing is two steps, the second 130 ms behind, both delayed"
+    (let [land (sfx/first-arrival-shots 500)]
+      (is (= [500 630] (map :delay-ms (filter #(= :fall-weight (:shot %)) land))))
+      (is (= #{0.45 0.55} (set (map :pan (filter #(= :step-pat (:shot %)) land)))))
+      (is (every? #(<= 500 (:delay-ms %)) land)))))
+
 (deftest a-later-floors-arrival-lands-with-its-floor
   (testing "with no minimum (a later floor), the run is cut and the arrival
             lands at once, however early the floor shows"

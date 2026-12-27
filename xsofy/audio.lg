@@ -360,9 +360,11 @@
    appeared sooner, so a fast load still hears the run out and a slow one
    hears it land as the floor shows. A no-op unless a run is going. opts
    {:first? bool} is the animation's: on a later floor ({:first? false}) the
-   arrival lands at once, with its floor fading in."
+   arrival lands at once, with its floor fading in. A new run's first floor
+   lands on its feet (xsofy.sfx/first-arrival-shots), no sooner than
+   xsofy.sfx/run-cut-ms, and the fall plays out rather than being cut."
   [& [opts]]
-  (when-let [{:keys [at seed]} (and natives (:going @state))]
+  (when-let [{:keys [at seed new-run?]} (and natives (:going @state))]
     (swap! state dissoc :going)
     (let [elapsed (quot (.Sub (now) at) 1000000)
           ;; A later floor's arrival lands as its floor fades in: the
@@ -370,7 +372,9 @@
           ;; first descent's minimum would land it after the floor showed.
           later? (false? (:first? opts))
           cut-ms (if later? 0 sfx/run-cut-ms)
-          {:keys [delay-ms cut?]} (sfx/arrival-plan elapsed cut-ms (some? (:cut natives)))]
+          {:keys [delay-ms cut?]} (if new-run?
+                                    {:delay-ms (max 0 (- sfx/run-cut-ms elapsed)) :cut? false}
+                                    (sfx/arrival-plan elapsed cut-ms (some? (:cut natives))))]
       (when cut?
         ;; The arrival's own triggers are timed by the synth; the cut by the
         ;; host, a few ms off at worst, which the fade covers.
@@ -378,7 +382,9 @@
             (call :cut {:group :descent
                         :fade-ms (if later? (:later-cut-fade-ms duck) sfx/run-cut-fade-ms)})))
       (duck-arrival! delay-ms (not later?))
-      (call :trigger (sfx/arrival-shots :down seed delay-ms)))))
+      (call :trigger (if new-run?
+                       (sfx/first-arrival-shots delay-ms)
+                       (sfx/arrival-shots :down seed delay-ms))))))
 
 (defn- turn-group
   "A turn's triggers tagged :turn (unless they carry a group already), so your
@@ -482,17 +488,19 @@
 (defn descent!
   "The going-down run, fired when the descending animation starts so the
    sound spans it rather than arriving after it. Pitched by note, not degree:
-   the new floor's mood is not staged yet. arrive! plays the arrival.
+   the new floor's mood is not staged yet. Floor 1 is a new run's, whose key
+   is staged since the title, and has a sound of its own
+   (xsofy.sfx/first-descent-shots). arrive! plays the arrival.
    opts is the animation's plan, {:ms planned-ms}: accepted, unused while the
    run is authored rather than stretched to fit."
   [depth & [_opts]]
   (when natives
-    (swap! state assoc :going {:at (now) :seed depth})
+    (swap! state assoc :going {:at (now) :seed depth :new-run? (= 1 depth)})
     (duck!)
     ;; A new game's descent: the title theme finishes its bar under the duck.
     ;; Later descents have no theme playing, and end-theme does nothing.
     (call :end-theme title-hand-over)
-    (call :trigger (sfx/descent-shots depth))))
+    (call :trigger (if (= 1 depth) (sfx/first-descent-shots) (sfx/descent-shots depth)))))
 
 (defn menu!
   "Menu sounds: call with the screen being shown (nil for the game). Remembers
