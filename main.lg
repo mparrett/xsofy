@@ -370,6 +370,9 @@
   (let [{:keys [seed actions]} (replay/decode code)
         w0 (build-game seed)]
     (audio/start! seed)
+    ;; A replay link skips the title and its gate; without this the turns'
+    ;; sounds would queue while audio is locked and all play at the unlock.
+    (bridge/await-audio-gate!)
     (render/render-full w0)
     (bridge/emit-stats w0)
     (sfx/pause! 400)
