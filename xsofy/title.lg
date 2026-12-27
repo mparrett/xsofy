@@ -3,7 +3,8 @@
             [xsofy.screenfx :as sfx]
             [xsofy.ui :as ui]
             [xsofy.det :as det]
-            [xsofy.gentick :as gt]))
+            [xsofy.gentick :as gt]
+            [xsofy.ui-bridge :as bridge]))
 
 ;; --- Procedural Title Generation ---
 
@@ -237,8 +238,9 @@
    Opts, both optional, keep this ns free of an audio dependency; the audio
    lane times its music against them:
      :on-start       called once at t=0, before the first frame paints
-     :on-runes-rise  called once with {:at-ms :ms} when the runes start to
-                     rise from black"
+     :on-runes-rise  called once with {:at-ms :ms :waited?} when the runes
+                     start to rise from black; :waited? is true when the
+                     title held for the web's click-to-play screen"
   ([rng] (show-title-screen rng {}))
   ([rng {:keys [on-start on-runes-rise]}]
   (let [seed (:seed rng)   ;; capture before picks advance the rng — this is the run seed
@@ -248,7 +250,11 @@
         [scheme rng] (pick-scheme rng)
         text {:title title :subtitle subtitle :seed seed}]
     (sfx/clear-screen tw th)
-    (let [t0 (ui/millis)
+    ;; On the web the title holds on black until the click-to-play screen
+    ;; goes, so its fades and music start when the player is there to see
+    ;; and hear them (bridge/await-audio-gate!).
+    (let [waited? (bridge/await-audio-gate!)
+          t0 (ui/millis)
           rose? (atom false)]
     (when on-start (on-start))
     ;; Animate via the poll-based event loop: a cosmetic clock advances the
@@ -270,7 +276,8 @@
                                             (>= (- (ui/millis) t0) title-black-ms))
                                    (reset! rose? true)
                                    (on-runes-rise {:at-ms title-black-ms
-                                                   :ms title-runes-rise-ms}))
+                                                   :ms title-runes-rise-ms
+                                                   :waited? waited?}))
                                  (if (= cur (:size st))
                                    (assoc st :frame payload)
                                    ;; resized: re-scatter + clear for the new size
