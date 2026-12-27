@@ -1,5 +1,6 @@
 (ns xsofy.ui-bridge
   (:require [js]
+            [term]
             [xsofy.replay :as replay]))
 
 ;; Outbound channel from the game to whatever HTML/JS shell is hosting it.
@@ -106,3 +107,57 @@
    ignores by default. Native callers see the same data in debug.log."
   [data]
   (emit :perf data))
+
+;; --- The click-to-play gate (web) ----------------------------------------
+;; A browser starts audio only from a gesture, and iOS only from one that
+;; comes after the AudioContext exists. So the page covers the game with a
+;; "click to play" screen, the game boots behind it and starts its (silent)
+;; music, and only then does the click count: the gesture unlocks audio and
+;; the title starts, with its music, from the top. Matt chose this over a
+;; prompt on the title (2026-12-27).
+;;
+;; The handshake runs over channels the page already has: :xsofy/audio-gate
+;; out (posted by the same worker as undertone's AudioContext request, so it
+;; arrives after it), and a key in (the only way in).
+
+(def audio-gate-key
+  "What the shell sends when its screen is dismissed: ASCII GS (Ctrl-]). No
+   binding uses it, and the screen eats every real key while it is up."
+  "\u001d")
+
+(def ^:private gate-passed (atom false))
+
+(defn- audio-gate-wanted?
+  "In a browser with the undertone binding and sound not off: ?sound=off
+   never creates a context, so a page waiting for one would wait forever.
+   ?gate=off skips it, for automation driving the game with keys. Read here
+   rather than from xsofy.audio, which this ns must not require."
+  []
+  (and (= "js" (os/os-name))
+       (some? (resolve 'undertone/music-start))
+       (not (contains? #{"off" "0" "false"} (js/url-param "sound")))
+       (not= "off" (js/url-param "gate"))))
+
+(defn await-audio-gate!
+  "Hold until the page's click-to-play screen is dismissed, the first time
+   it is called in a browser that wants one; call it after the music has
+   started (audio/title! or audio/start!). Returns true when it held, false
+   at once otherwise: native, no binding, ?sound=off, ?gate=off, and every
+   call after the first (a new game after a death doesn't ask again). The
+   first call tells the page either way (:xsofy/audio-gate, phase ready or
+   skip), so a screen it put up comes down when there is no gate."
+  []
+  (cond
+    @gate-passed false
+    ;; said once, so a page showing the screen takes it down
+    (not (audio-gate-wanted?)) (do (reset! gate-passed true)
+                                   (emit :audio-gate {:phase "skip"})
+                                   false)
+    :else
+    (do (reset! gate-passed true)
+        (emit :audio-gate {:phase "ready"})
+        (loop []
+          (when-not (= audio-gate-key (term/read-key))
+            (recur)))
+        (emit :audio-gate {:phase "passed"})
+        true)))

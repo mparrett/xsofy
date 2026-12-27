@@ -373,7 +373,24 @@ body.dpad-cool #xsofy-shell button.dpad .label { color: rgba(168, 198, 224, 0.55
      fight the fixed-width chips for space. */
   body.force-touch #xsofy-shell .info { grid-template-columns: minmax(0, 1fr); }
 }
+/* Click-to-play: covers the page until the first gesture, which a browser
+   needs before it plays sound (see the gate script below). */
+#xs-gate { position: fixed; inset: 0; z-index: 1000; background: #0a0a0a;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 0.6em; color: #d4c5a0; font: 16px ui-monospace, "SF Mono", Menlo, monospace;
+  cursor: default; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#xs-gate[hidden] { display: none; }
+#xs-gate .go { font-size: 22px; letter-spacing: 0.08em; }
+#xs-gate .sub { opacity: 0.55; font-size: 13px; }
+#xs-gate.ready { cursor: pointer; }
+#xs-gate.ready .go { color: #ff6b35; }
 </style>
+
+<!-- Click-to-play screen; hidden by the gate script when the game asks for no
+     gate (?sound=off, ?gate=off, a build without sound). -->
+<div id="xs-gate" role="button" tabindex="0" aria-live="polite">
+  <div class="go">loading…</div><div class="sub"></div>
+</div>
 
 <!-- Blank scaffold: empty info + touch rows, mounted as #app's sibling. The
      controls slice appends the title/quest/diagnostics chips into .info and the
@@ -522,6 +539,60 @@ body.dpad-cool #xsofy-shell button.dpad .label { color: rgba(168, 198, 224, 0.55
     // Apply the letterbox on first paint (after the initial open+fit above).
     refit();
   });
+  // --- Click-to-play gate. A browser plays sound only after a gesture, and
+  // iOS only from one that comes after the AudioContext exists, so the screen
+  // stays up while the game boots behind it and starts its music, and accepts
+  // the gesture only once the game says it is ready (xsofy/audio-gate, posted
+  // by the worker after its AudioContext request). The gesture itself unlocks
+  // audio: undertone's page.js listens for keyup/mouseup/click/touchend in the
+  // capture phase on document, so these handlers must not stop those events
+  // there. Dismissing it sends the game ui-bridge/audio-gate-key. Keys are
+  // eaten while it is up so none reaches the game. ---
+  (function gate() {
+    const el = document.getElementById('xs-gate');
+    const go = el.querySelector('.go'), sub = el.querySelector('.sub');
+    const q = new URLSearchParams(location.search);
+    const off = ['off', '0', 'false'].includes(q.get('sound')) || q.get('gate') === 'off';
+    let state = off ? 'done' : 'loading';
+    if (off) { el.hidden = true; return; }
+    const pass = () => {
+      if (state !== 'ready') return;
+      state = 'done';
+      el.hidden = true;
+      window.LetGoHost.sendInput('\x1d');
+      term.focus();
+    };
+    // Every key is the game's only after the gate: keydown never reaches
+    // xterm while it is up. Stopped on window in the capture phase, before
+    // document; page.js wants keyup, not keydown, so stopping it costs nothing.
+    window.addEventListener('keydown', (e) => {
+      if (state === 'done') return;
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+    // keyup, not keydown, so the gesture page.js unlocks on has happened.
+    // Bubble phase on document: after page.js's capture-phase unlock.
+    document.addEventListener('keyup', (e) => { if (state !== 'done') { e.preventDefault(); pass(); } });
+    el.addEventListener('click', pass);
+    el.addEventListener('touchend', (e) => { e.preventDefault(); pass(); });
+    // A path that plays without the title and never asks (a replay link,
+    // say) must not stay covered: the first turn takes the screen down.
+    window.addEventListener('xsofy/stats', () => {
+      if (state !== 'done') { state = 'done'; el.hidden = true; term.focus(); }
+    });
+    window.addEventListener('xsofy/audio-gate', (e) => {
+      const phase = e.detail && e.detail.phase;
+      if (phase === 'skip' || phase === 'passed') { state = 'done'; el.hidden = true; term.focus(); return; }
+      if (phase === 'ready' && state === 'loading') {
+        state = 'ready';
+        el.classList.add('ready');
+        go.textContent = '▶ click to play';
+        sub.textContent = 'or press any key';
+        term.blur();
+        el.focus();
+      }
+    });
+  })();
+
   // Debounced so a drag/rotate burst settles on the final size, not an
   // intermediate one. visualViewport catches the mobile URL-bar show/hide,
   // which a window 'resize' can miss. Guarded: a resize can fire pre-onReady.
