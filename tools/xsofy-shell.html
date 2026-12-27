@@ -5,6 +5,29 @@
      font here; in particular the Runic-block glyphs (U+16A0-16FF) get the
      Fairfax HD rune face (inlined below, OFL — no external request) instead of
      the platform's proportional fallback. -->
+<script>
+// The game can be up before this page is: the worker starts in the glue
+// above, and the two xterm scripts below block the parser while they load
+// from the CDN. An xsofy/* event sent in that gap had no listener and was
+// lost, and some are sent once: the audio gate's "ready" left the gate on
+// "loading…" for good (2026-12-27). So they are kept here until the main
+// script has its listeners, and it replays them (xsofyReplayEarlyEvents).
+// Other events (undertone's) still go out at once.
+(function () {
+  const host = window.LetGoHost;
+  if (!host || !host.onEmit) return;
+  const early = [];
+  const send = (name, data) => {
+    try { window.dispatchEvent(new CustomEvent(name, { detail: data })); }
+    catch (err) { console.error('lg emit:', err); }
+  };
+  host.onEmit((name, data) => String(name).startsWith('xsofy/') ? early.push([name, data]) : send(name, data));
+  window.xsofyReplayEarlyEvents = () => {
+    host.onEmit(send);
+    early.splice(0).forEach(([name, data]) => send(name, data));
+  };
+})();
+</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
@@ -1121,4 +1144,8 @@ body.dpad-cool #xsofy-shell button.dpad .label { color: rgba(168, 198, 224, 0.55
   }
   applyShellState();
 })();
+// Last, once every listener above is in place: what the game sent while the
+// page was still loading (see the script at the top). Synchronous, so no
+// event can come in between and be handled twice.
+if (window.xsofyReplayEarlyEvents) window.xsofyReplayEarlyEvents();
 </script>
