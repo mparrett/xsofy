@@ -378,8 +378,12 @@
 
    The row is built in memory and written once: on wasm each term call is its
    own crossing from Go to JS, up to four per cell. (capture-frame records the
-   term calls instead of printing them, so there the string is empty.)"
-  [world mr row c0 c1 blank-off-world? buf]
+   term calls instead of printing them, so there the string is empty.)
+   With `sink`, a volatile vector, the row's string goes there instead, for
+   the caller to write later (render-full)."
+  ([world mr row c0 c1 blank-off-world? buf]
+   (draw-map-row! world mr row c0 c1 blank-off-world? buf nil))
+  ([world mr row c0 c1 blank-off-world? buf sink]
   (let [{:keys [terrain width height fov memory]} world
         stains (or (:stains world) {})
         gases (or (:gases world) {})
@@ -414,9 +418,13 @@
                         (let [[br bgg bb] ui/bg] (pen-bg! br bgg bb))
                         (term/write " "))))
                   (recur (inc col))))))]
-    (when (seq out) (term/write out))))
+    (when (seq out) (if sink (vswap! sink conj out) (term/write out))))))
 
-(defn render-map [world r]
+(defn render-map
+  "Repaint the whole map in rect `r`. With `sink` (see draw-map-row!), the
+   rows are kept there rather than written."
+  ([world r] (render-map world r nil))
+  ([world r sink]
   (pen-reset!)   ; start of a contiguous penned batch (see sgr-pen)
   ;; render-map is the full-repaint path (render-full, camera shift, floor
   ;; change, resize). Drop the appearance buffer so every cell redraws over the
@@ -434,12 +442,12 @@
   ;; drawn but no terrain.
   (let [buf (volatile! (transient {}))]
     (dotimes [sy (:h r)]
-      (draw-map-row! world r (+ (:y r) sy) (:x r) (+ (:x r) (:w r)) false buf)
+      (draw-map-row! world r (+ (:y r) sy) (:x r) (+ (:x r) (:w r)) false buf sink)
       ;; Hands the thread back when the arrival captures a frame under the
       ;; descent (capture-frame); a no-op otherwise. What it draws moves the
       ;; cursor, which is why each row starts with a move.
       (gt/tick! :render-row))
-    (reset! cell-appearance (persistent! @buf))))
+    (reset! cell-appearance (persistent! @buf)))))
 
 (defn entity-z-priority
   "Z-order weight for entities sharing a cell — higher wins.
@@ -2850,21 +2858,28 @@
         mr (with-camera world (:map panels))]
     (reset! sidebar-drawn nil)
     (sfx/with-frame
-    ;; blank entire terminal with bg color, in one write (see render-dirty)
-    (sfx/write-once
-      (ui/apply-bg ui/bg)
-      (ui/apply-fg ui/bg)
-      (dotimes [y th]
-        (term/move-cursor 1 (inc y))
-        (term/write (apply str (repeat tw " ")))))
-    ;; render panels; render-map stays outside write-once, as in render-dirty
-    (render-map world mr)
-    (sfx/write-once
-      (render-map-entities world mr)
-      (render-topbar world (:topbar panels))
-      (render-sidebar world (:sidebar panels))
-      (render-log world (:log panels))
-      (render-status world (:status panels))))
+    ;; Everything is worked out first and written after, blank screen, map
+    ;; and the rest back to back: written first, the blank showed alone for
+    ;; the ~50 ms the map takes to compute (2026-12-27). render-map keeps
+    ;; its rows rather than writing them, and still hands the thread to the
+    ;; descent between rows, so it stays outside with-out-str.
+    (let [rows (volatile! [])
+          _ (render-map world mr rows)
+          rest (with-out-str
+                 (render-map-entities world mr)
+                 (render-topbar world (:topbar panels))
+                 (render-sidebar world (:sidebar panels))
+                 (render-log world (:log panels))
+                 (render-status world (:status panels)))]
+      ;; one write, so the page can't paint between the blank and the map
+      (let [blank (with-out-str
+                    (ui/apply-bg ui/bg)
+                    (ui/apply-fg ui/bg)
+                    (dotimes [y th]
+                      (term/move-cursor 1 (inc y))
+                      (term/write (apply str (repeat tw " ")))))
+            out (str blank (apply str @rows) rest)]
+        (when (seq out) (term/write out)))))
     (commit-camera! world mr)))
 
 (defn- draw-dirty!
