@@ -304,9 +304,13 @@
 
 (defn title-fade-in!
   "Raise the bed over title-fade-s, or over :ms when the title's animation
-   says how long its rise is (it owns the title's timing, 2026-11-24)."
+   says how long its rise is (it owns the title's timing, 2026-11-24).
+   :waited? is true when the title held for the web's click-to-play screen.
+   Where the browser allows sound without a click the theme has been playing
+   behind that screen at gain 0, so it starts again from the top here."
   ([] (title-fade-in! {}))
-  ([{:keys [ms]}]
+  ([{:keys [ms waited?]}]
+   (when waited? (call :play-theme (title-theme-for)))
    (when-let [glide (:glide-music-gain natives)]
      (glide music-gain (if ms (/ ms 1000.0) title-fade-s)))))
 
