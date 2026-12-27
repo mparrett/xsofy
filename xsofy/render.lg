@@ -855,7 +855,8 @@
     (reset! sidebar-drawn nil)
     (let [[tw th] (or (term/size) [0 0])]
       (when-let [r (:sidebar (ui/layout tw th))]
-        (sfx/with-frame (render-sidebar world r))))))
+        ;; per cell and per line, sent in one write (see render-dirty)
+        (sfx/with-frame (sfx/write-once (render-sidebar world r)))))))
 
 (defn hp-bar-animating?
   "A lost chunk is still on the HP bar: the play loop's tick should call
@@ -882,11 +883,13 @@
       (when player
         (let [hp (or (get-in player [:body :hp]) 0)
               max-hp (or (get-in player [:body :max-hp]) 1)]
+          ;; a bar is drawn a cell at a time: sent in one write (see render-dirty)
           (sfx/with-frame
-            (doseq [[k [panel r row]] @hp-bars
-                    ;; only a panel still on screen where it was drawn
-                    :when (= panel (get lay k))]
-              (draw-hp-bar! r row hp max-hp now))))))))
+            (sfx/write-once
+              (doseq [[k [panel r row]] @hp-bars
+                      ;; only a panel still on screen where it was drawn
+                      :when (= panel (get lay k))]
+                (draw-hp-bar! r row hp max-hp now)))))))))
 
 ;; The player as the sidebar last drew it. The killing blow takes the player
 ;; out of the world before the next redraw, so without this the bar would
@@ -2845,19 +2848,21 @@
         mr (with-camera world (:map panels))]
     (reset! sidebar-drawn nil)
     (sfx/with-frame
-    ;; blank entire terminal with bg color
-    (ui/apply-bg ui/bg)
-    (ui/apply-fg ui/bg)
-    (dotimes [y th]
-      (term/move-cursor 1 (inc y))
-      (term/write (apply str (repeat tw " "))))
-    ;; render panels
+    ;; blank entire terminal with bg color, in one write (see render-dirty)
+    (sfx/write-once
+      (ui/apply-bg ui/bg)
+      (ui/apply-fg ui/bg)
+      (dotimes [y th]
+        (term/move-cursor 1 (inc y))
+        (term/write (apply str (repeat tw " ")))))
+    ;; render panels; render-map stays outside write-once, as in render-dirty
     (render-map world mr)
-    (render-map-entities world mr)
-    (render-topbar world (:topbar panels))
-    (render-sidebar world (:sidebar panels))
-    (render-log world (:log panels))
-    (render-status world (:status panels)))
+    (sfx/write-once
+      (render-map-entities world mr)
+      (render-topbar world (:topbar panels))
+      (render-sidebar world (:sidebar panels))
+      (render-log world (:log panels))
+      (render-status world (:status panels))))
     (commit-camera! world mr)))
 
 (defn render-dirty [world prev-world]
@@ -2879,18 +2884,28 @@
     (if (or (not= (:cx prev-cam) (:cx mr))
             (not= (:cy prev-cam) (:cy mr)))
       ;; Camera shifted — viewport contents moved; redraw map fully.
+      ;; render-map writes each row once and hands the thread to the descent
+      ;; between rows (gt/tick!), so it stays outside write-once; what follows
+      ;; is per cell and per line, sent in one write (see below).
       (do (render-map world mr)
-          (render-map-entities world mr)
-          (render-topbar world (:topbar panels))
-          (render-sidebar world (:sidebar panels))
-          (render-log world (:log panels))
-          (render-status world (:status panels)))
+          (sfx/write-once
+            (render-map-entities world mr)
+            (render-topbar world (:topbar panels))
+            (render-sidebar world (:sidebar panels))
+            (render-log world (:log panels))
+            (render-status world (:status panels))))
       ;; Camera held — FOV-delta path. map-cell handles visibility check;
       ;; no outer bounds guard needed because x,y are world coords.
       ;; Each cell is drawn once as it finally looks, its top entity or its tile,
       ;; through the appearance buffer (see render-entity). A monster that moved
       ;; changes both its old cell (now the tile) and its new one, so the diff
       ;; repaints exactly those; one that stood still costs nothing.
+      ;; All of it goes out in one write: each cell here costs a cursor move,
+      ;; two colours and a glyph, and on wasm each term call is its own
+      ;; crossing from Go to JS. Walking through a room changes hundreds of
+      ;; cells at once, 400-620 crossings in a frame and up to 50 ms
+      ;; (2026-12-27, project-docs wasm-crossings-brainstorm).
+      (sfx/write-once
       (let [top (top-entities world)]
         ;; Iterate in the original FOV-set order (not sorted): fire/water/lava
         ;; draw their color from the global rand stream in tile-appearance, so
@@ -2909,7 +2924,7 @@
         (render-topbar world (:topbar panels))
         (render-sidebar world (:sidebar panels))
         (render-log world (:log panels))
-        (render-status world (:status panels)))))
+        (render-status world (:status panels))))))
     (commit-camera! world mr)))
 
 ;; --- Frame capture (the arrival fade-in) ---
