@@ -288,6 +288,13 @@
      (when theme (call :play-theme theme))
      (call :music-start))))
 
+(defn start-silent!
+  "start! with the bed at 0, for a replay link: where the browser allows sound
+   without a click it would otherwise play behind the click-to-play screen.
+   title-fade-in! brings it up. Without a glide native it starts at its level."
+  [seed]
+  (start! seed nil (if (:glide-music-gain natives) 0.0 music-gain)))
+
 (def title-fade-s
   "How long the bed takes to rise on the title: from the first (black) frame
    into the rune rise."

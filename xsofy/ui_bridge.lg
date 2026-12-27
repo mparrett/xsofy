@@ -1,5 +1,6 @@
 (ns xsofy.ui-bridge
   (:require [js]
+            [os]
             [term]
             [xsofy.replay :as replay]))
 
@@ -127,13 +128,22 @@
 
 (def ^:private gate-passed (atom false))
 
+(defn browser?
+  "Whether the game is running in a web page. Resolved rather than called:
+   the TinyGo runtime's os namespace has no os-name (a call there is \"nil is
+   not a function\"), and the only TinyGo build of the game is the page."
+  []
+  (if-let [os-name (resolve 'os/os-name)]
+    (= "js" (@os-name))
+    true))
+
 (defn- audio-gate-wanted?
   "In a browser with the undertone binding and sound not off: ?sound=off
    never creates a context, so a page waiting for one would wait forever.
    ?gate=off skips it, for automation driving the game with keys. Read here
    rather than from xsofy.audio, which this ns must not require."
   []
-  (and (= "js" (os/os-name))
+  (and (browser?)
        (some? (resolve 'undertone/music-start))
        (not (contains? #{"off" "0" "false"} (js/url-param "sound")))
        (not= "off" (js/url-param "gate"))))

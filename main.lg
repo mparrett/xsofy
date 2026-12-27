@@ -369,10 +369,11 @@
   [code]
   (let [{:keys [seed actions]} (replay/decode code)
         w0 (build-game seed)]
-    (audio/start! seed)
+    (audio/start-silent! seed)
     ;; A replay link skips the title and its gate; without this the turns'
     ;; sounds would queue while audio is locked and all play at the unlock.
     (bridge/await-audio-gate!)
+    (audio/title-fade-in! {:ms 300})
     (render/render-full w0)
     (bridge/emit-stats w0)
     (sfx/pause! 400)
@@ -477,11 +478,11 @@
                ;; event; natively keep stderr (redirect 2>file to capture past the TUI).
                _ (when-let [trig (or (js/url-param "dump-replay")
                                      (os/getenv "XSOFY_DUMP_REPLAY")
-                                     (when (= (os/os-name) "js") "web"))]
+                                     (when (bridge/browser?) "web"))]
                    (when (> (count trig) 0)
                      (let [code (replay/encode-run-safe world)
                            payload (or code "(unavailable: run has parameterized actions)")]
-                       (if (= (os/os-name) "js")
+                       (if (bridge/browser?)
                          (js/emit "xsofy/replay-dump" {:code payload :turn (or (:turn world) 0)})
                          (do (write! *err* (str "replay-code: " payload "\n"))
                              (flush! *err*))))))
