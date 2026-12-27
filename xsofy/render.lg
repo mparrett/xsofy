@@ -2695,7 +2695,7 @@
     (term/write msg)
     (term/flush))))
 
-(declare render-full render-dirty)
+(declare render-full render-dirty draw-dirty!)
 
 
 ;; --- Hazard panel ---
@@ -2814,7 +2814,9 @@
                        [:log render-log] [:status render-status]]]
           (when-let [pr (get panels k)]
             (when (overlaps? pr rect) (f world pr))))
-        (render-dirty world prev-world))))
+        ;; inside this frame: render-dirty would open a second, and with-frame
+        ;; doesn't nest (the inner close ends the outer's sync early)
+        (draw-dirty! world prev-world))))
     (render-full world)))
 (defn erase-prompt!
   "Take down a bottom-row prompt (render-hazard-prompt) and bring the screen
@@ -2840,7 +2842,7 @@
         (when (:hazard-pos prev-world)
           (when-let [[rect _ mr] (hazard-panel-placement prev-world)]
             (restore-map-rect! world mr rect)))
-        (render-dirty world prev-world)))))
+        (draw-dirty! world prev-world)))))   ; inside this frame (see close-panel!)
 
 (defn render-full [world]
   (let [[tw th] (term-dims)
@@ -2865,7 +2867,10 @@
       (render-status world (:status panels))))
     (commit-camera! world mr)))
 
-(defn render-dirty [world prev-world]
+(defn- draw-dirty!
+  "render-dirty's drawing, without a frame of its own: for a caller that
+   already has one open (close-panel!, erase-prompt!)."
+  [world prev-world]
   (let [[tw th] (term-dims)
         panels (ui/layout tw th)
         ;; Camera-change detection must compare against the camera that
@@ -2880,7 +2885,7 @@
         old-fov  (:fov prev-world)
         new-fov  (:fov world)
         prev-cam (or @last-camera mr)]
-    (sfx/with-frame
+    (do
     (if (or (not= (:cx prev-cam) (:cx mr))
             (not= (:cy prev-cam) (:cy mr)))
       ;; Camera shifted — viewport contents moved; redraw map fully.
@@ -2927,6 +2932,9 @@
         (render-status world (:status panels))))))
     (commit-camera! world mr)))
 
+(defn render-dirty [world prev-world]
+  (sfx/with-frame (draw-dirty! world prev-world)))
+
 ;; --- Frame capture (the arrival fade-in) ---
 ;; render-full costs 100-170 ms on Go wasm, nearly all of it computing the
 ;; frame (lighting, memory, camera), not emitting it. The arrival fades the
@@ -2966,8 +2974,13 @@
                                 (if @live? ((:bg real) r g b) (swap! cur assoc :bg [r g b]))
                                 nil)
                   term/write (fn [s]
-                               (if @live?
-                                 ((:write real) s)
+                               (cond
+                                 @live? ((:write real) s)
+                                 ;; render-full's own frame codes: not a cell,
+                                 ;; and replayed in a fade frame they would
+                                 ;; open and close its sync early
+                                 (contains? #{sfx/begin-sync sfx/end-sync} s) nil
+                                 :else
                                  (let [{:keys [x y fg bg]} @cur]
                                    (when-not (and (= bg ui/bg) (str/blank? s))
                                      (swap! ops conj {:x x :y y :s s :fg fg :bg bg}))
