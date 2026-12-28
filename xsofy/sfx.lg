@@ -86,9 +86,8 @@
    ;; in place of C007 on 2026-11-14.
    {:name :knock-soft :gate-ms 500
     :patch [[:env 0.003 0.3 0 0.15] [:pluck 0 0.96] [:mul] [:lpf 600] [:verb 0.45] [:out 0.8 0.5]]}
-   ;; The first descent (S355, round 74, 2026-12-27; first-descent-shots): a
-   ;; boot slips off a stone edge, gravel falls, a plucked string falls and
-   ;; fades. The gravel is noise only: a tone up there chirped like a bird.
+   ;; The first descent (first-descent-shots): S355's slip, from round 74
+   ;; (2026-12-27), a boot off a stone edge and gravel falling. The gravel is noise only: a tone up there chirped like a bird.
    {:name :fall-weight :gate-ms 300
     :patch [[:env 0.006 0.16 0 0.08] [:osc 0 :sine 5 0.05] [:mul] [:verb 0.25] [:out 0.8 0.5]]}
    {:name :fall-scrape :gate-ms 300
@@ -100,12 +99,6 @@
     :patch [[:env 0.001 0.02 0 0.015] [:osc 0 :noise 0 1] [:mul] [:svf 850 0.1 1 0] [:lpf 1500] [:verb 0.25] [:out 0.9 0.5]]}
    {:name :stone-deep :gate-ms 160
     :patch [[:env 0.0015 0.026 0 0.02] [:osc 0 :noise 0 1] [:mul] [:svf 550 0.1 1 0] [:lpf 1000] [:send 0.15] [:verb 0.8] [:out 0.8 0.5]]}
-   {:name :fall-string :gate-ms 600
-    :patch [[:env 0.002 0.8 0 0.35] [:pluck 0 0.98] [:mul] [:drive 2 0.1] [:lpf 1700] [:verb 0.4] [:out 0.5 0.5]]}
-   {:name :fall-drone :gate-ms 5200
-    :patch [[:env 0.35 4.2 0 0.8] [:osc 0 :saw 7 4.5] [:mul] [:lpf 380] [:verb 0.45] [:out 0.5 0.5]]}
-   {:name :fall-air :gate-ms 5200
-    :patch [[:env 0.5 4.5 0 0.8] [:osc 0 :noise 0 1] [:mul] [:lfo 0.35 0] [:svf 650 0.6 1 0.9] [:verb 0.5] [:out 0.3 0.5]]}
    ;; Z011/Z014's tube ping (round 29, from undertone v0.3.0's textures): a
    ;; noise tick through a tuned comb. The short phrase for a visited floor.
    {:name :tube-ping :gate-ms 100
@@ -901,20 +894,7 @@
    game's own footstep (first-descent-shots)."
   [[:fall-weight 0 45 0.72 0.5] [:fall-scrape 55 60 1.553 0.55]
    [:stone-mid 170 60 2.26 0.6] [:stone-small 255 60 1.412 0.4] [:stone-mid 390 60 1.517 0.65]
-   [:stone-deep 610 60 1.977 0.4] [:stone-deep 980 60 1.412 0.6] [:stone-deep 1560 60 0.86 0.45]
-   [:fall-air 100 60 0.353 0.5]])
-
-(def ^:private falling
-  "The string's fall, slowing and fading, over its drone: [shot ms degree
-   octave gain pan]. By scale degree, where every other run goes by note: the
-   title theme is often still playing on the first descent, its key comes from
-   the seed, and it is the first floor's, staged since the title."
-  [[:fall-drone 80 0 -1 0.141 0.5]
-   [:fall-string 480 1 1 1.315 0.4] [:fall-string 710 0 1 1.09 0.62]
-   [:fall-string 981 5 0 0.898 0.35] [:fall-string 1301 4 0 0.738 0.68]
-   [:fall-string 1679 3 0 0.643 0.4] [:fall-string 2125 1 0 0.533 0.62]
-   [:fall-string 2651 0 0 0.439 0.35] [:fall-string 3272 5 -1 0.36 0.68]
-   [:fall-string 4005 4 -1 0.314 0.4] [:fall-string 4869 2 -1 0.26 0.62]])
+   [:stone-deep 610 60 1.977 0.4] [:stone-deep 980 60 1.412 0.6] [:stone-deep 1560 60 0.86 0.45]])
 
 (defn- landed-step
   "The game's stone footstep, ms from now, g times as loud as underfoot. The
@@ -924,18 +904,16 @@
         (stone-step-shots {:dist 0 :foot foot} seed)))
 
 (defn first-descent-shots
-  "A new run's going-down sound, S355 (Matt, 2026-12-27): you slip off the
-   edge, then fall. Later floors keep descent-shots. It is not cut when the
-   floor appears: it is fading by then and in the key of the music coming in,
-   so it plays out under it. first-arrival-shots is its landing."
+  "A new run's going-down sound: you slip off the edge, and then only the
+   title theme and its echoes until first-arrival-shots lands you. S355 also
+   had a string falling over a drone here; its notes got in the way of the
+   theme dropping away, so this is the slip alone while Matt thinks about
+   what belongs in the gap (2026-12-28). Later floors keep descent-shots."
   []
   (mapv #(assoc % :group :descent :floor true)
         (concat (landed-step 0 0 3.6 70)
                 (for [[shot ms note gain pan] slip]
-                  {:shot shot :note note :gain gain :pan pan :delay-ms ms :seed (+ 69 ms)})
-                (for [[shot ms degree octave gain pan] falling]
-                  {:shot shot :degree degree :octave octave :gain gain :pan pan
-                   :delay-ms ms :seed (+ 69 ms)}))))
+                  {:shot shot :note note :gain gain :pan pan :delay-ms ms :seed (+ 69 ms)}))))
 
 (defn first-arrival-shots
   "Both feet touching down, one just after the other, `delay-ms` from now: the

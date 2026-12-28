@@ -362,7 +362,7 @@
    {:first? bool} is the animation's: on a later floor ({:first? false}) the
    arrival lands at once, with its floor fading in. A new run's first floor
    lands on its feet (xsofy.sfx/first-arrival-shots), no sooner than
-   xsofy.sfx/run-cut-ms, and the fall plays out rather than being cut."
+   xsofy.sfx/run-cut-ms, and the gravel is not cut."
   [& [opts]]
   (when-let [{:keys [at seed new-run?]} (and natives (:going @state))]
     (swap! state dissoc :going)
