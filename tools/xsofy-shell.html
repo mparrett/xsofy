@@ -51,7 +51,10 @@
    @font-face below — a documented Safari combination, #135 finding F3). The
    shell is always dark, so declare it; mirrored as a <meta> at boot (below) for
    the earliest race-free signal. */
-:root { color-scheme: dark; }
+:root { color-scheme: dark;
+  /* the browser UI's font, around the terminal (bar, click-to-play); the
+     terminal itself is Fairfax HD */
+  --ui-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace; }
 @font-face {
   font-family: 'Fairfax HD';
   font-style: normal;
@@ -162,7 +165,7 @@ body.force-touch #xsofy-shell .touch { display: grid; }
   --bar-rule: rgba(245, 176, 65, 0.18);
   background: var(--bar-bg);
   color: var(--bar-fg);
-  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: var(--ui-font);
   font-size: 13px;
   user-select: none;
   -webkit-user-select: none;
@@ -400,7 +403,7 @@ body.dpad-cool #xsofy-shell button.dpad .label { color: rgba(168, 198, 224, 0.55
    needs before it plays sound (see the gate script below). */
 #xs-gate { position: fixed; inset: 0; z-index: 1000; background: #0a0a0a;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0.6em; color: #d4c5a0; font: 16px ui-monospace, "SF Mono", Menlo, monospace;
+  gap: 0.6em; color: #d4c5a0; font: 16px var(--ui-font);
   cursor: default; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 #xs-gate[hidden] { display: none; }
 #xs-gate .go { font-size: 22px; letter-spacing: 0.08em; }
