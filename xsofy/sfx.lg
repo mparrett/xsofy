@@ -99,6 +99,18 @@
     :patch [[:env 0.001 0.02 0 0.015] [:osc 0 :noise 0 1] [:mul] [:svf 850 0.1 1 0] [:lpf 1500] [:verb 0.25] [:out 0.9 0.5]]}
    {:name :stone-deep :gate-ms 160
     :patch [[:env 0.0015 0.026 0 0.02] [:osc 0 :noise 0 1] [:mul] [:svf 550 0.1 1 0] [:lpf 1000] [:send 0.15] [:verb 0.8] [:out 0.8 0.5]]}
+   ;; The fall between the slip and the landing: wind that swells and fades,
+   ;; each breath darker than the last (breaths). Noise through a filter that
+   ;; opens with the swell, so there is no note in it; the lpf keeps it wind
+   ;; rather than hiss.
+   {:name :breath-1 :gate-ms 1250
+    :patch [[:env 0.5 0.7 0 0.1] [:osc 0 :noise 0 1] [:mul] [:env 0.5 0.7 0 0.1] [:svf 700 0.35 1 1.1] [:lpf 1700] [:verb 0.3] [:out 0.5 0.5]]}
+   {:name :breath-2 :gate-ms 1250
+    :patch [[:env 0.5 0.7 0 0.1] [:osc 0 :noise 0 1] [:mul] [:env 0.5 0.7 0 0.1] [:svf 580 0.35 1 1.1] [:lpf 1400] [:verb 0.3] [:out 0.5 0.5]]}
+   {:name :breath-3 :gate-ms 1250
+    :patch [[:env 0.5 0.7 0 0.1] [:osc 0 :noise 0 1] [:mul] [:env 0.5 0.7 0 0.1] [:svf 480 0.35 1 1.1] [:lpf 1150] [:verb 0.3] [:out 0.5 0.5]]}
+   {:name :breath-4 :gate-ms 1250
+    :patch [[:env 0.5 0.7 0 0.1] [:osc 0 :noise 0 1] [:mul] [:env 0.5 0.7 0 0.1] [:svf 400 0.35 1 1.1] [:lpf 950] [:verb 0.3] [:out 0.5 0.5]]}
    ;; Z011/Z014's tube ping (round 29, from undertone v0.3.0's textures): a
    ;; noise tick through a tuned comb. The short phrase for a visited floor.
    {:name :tube-ping :gate-ms 100
@@ -896,6 +908,22 @@
    [:stone-mid 170 60 2.26 0.6] [:stone-small 255 60 1.412 0.4] [:stone-mid 390 60 1.517 0.65]
    [:stone-deep 610 60 1.977 0.4] [:stone-deep 980 60 1.412 0.6] [:stone-deep 1560 60 0.86 0.45]])
 
+(def ^:private breath-ms
+  "From one breath to the next, and when the first starts: under the last of
+   the gravel, so it is heard as that clears."
+  {:first 700 :every 1200})
+
+(defn- breaths
+  "The fall: `n` breaths of wind, going round like a loading spinner until the
+   landing cuts them. They darken over the first four and then hold, and lean
+   left and right in turn. Each peaks about level with the ducked theme. :send 0 keeps them out of the delay, which is
+   carrying the title theme's echoes."
+  [n]
+  (for [i (range n)]
+    {:shot (nth [:breath-1 :breath-2 :breath-3 :breath-4] (min i 3)) :note 60
+     :gain (nth [0.9 0.9 1.0 1.15] (min i 3)) :pan (if (even? i) 0.38 0.62) :send 0
+     :delay-ms (+ (:first breath-ms) (* i (:every breath-ms))) :seed (+ 90 i)}))
+
 (defn- landed-step
   "The game's stone footstep, ms from now, g times as loud as underfoot. The
    seeds are the board's, so these are the steps Matt heard."
@@ -904,16 +932,19 @@
         (stone-step-shots {:dist 0 :foot foot} seed)))
 
 (defn first-descent-shots
-  "A new run's going-down sound: you slip off the edge, and then only the
-   title theme and its echoes until first-arrival-shots lands you. S355 also
-   had a string falling over a drone here; its notes got in the way of the
-   theme dropping away, so this is the slip alone while Matt thinks about
-   what belongs in the gap (2026-12-28). Later floors keep descent-shots."
-  []
+  "A new run's going-down sound: you slip off the edge and fall through
+   breaths of wind until first-arrival-shots lands you. Nothing here has a
+   note once the slip is over: S355's falling string got in the way of the
+   title theme dropping away and its echoes (Matt, 2026-12-28). With
+   `can-cut?` the breaths outlast a 15 s load and the landing cuts them;
+   without, there are only as many as fit a usual descent. Later floors keep
+   descent-shots."
+  [can-cut?]
   (mapv #(assoc % :group :descent :floor true)
         (concat (landed-step 0 0 3.6 70)
                 (for [[shot ms note gain pan] slip]
-                  {:shot shot :note note :gain gain :pan pan :delay-ms ms :seed (+ 69 ms)}))))
+                  {:shot shot :note note :gain gain :pan pan :delay-ms ms :seed (+ 69 ms)})
+                (breaths (if can-cut? 12 3)))))
 
 (defn first-arrival-shots
   "Both feet touching down, one just after the other, `delay-ms` from now: the
@@ -933,6 +964,11 @@
    2400 (Matt, 2026-11-24, after 1200 played well but short): a load slower
    than that is cut when it ends."
   2400)
+
+(def breath-cut-fade-ms
+  "How fast the wind stops as the feet land: slower than run-cut-fade-ms, so
+   it dies away under the steps rather than being switched off."
+  350)
 
 (def run-cut-fade-ms
   "How fast a cut run fades: quick, so it reads as stopping, not dying away."

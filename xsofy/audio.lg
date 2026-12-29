@@ -362,7 +362,7 @@
    {:first? bool} is the animation's: on a later floor ({:first? false}) the
    arrival lands at once, with its floor fading in. A new run's first floor
    lands on its feet (xsofy.sfx/first-arrival-shots), no sooner than
-   xsofy.sfx/run-cut-ms, and the gravel is not cut."
+   xsofy.sfx/run-cut-ms, and the wind dies away under the steps."
   [& [opts]]
   (when-let [{:keys [at seed new-run?]} (and natives (:going @state))]
     (swap! state dissoc :going)
@@ -373,14 +373,16 @@
           later? (false? (:first? opts))
           cut-ms (if later? 0 sfx/run-cut-ms)
           {:keys [delay-ms cut?]} (if new-run?
-                                    {:delay-ms (max 0 (- sfx/run-cut-ms elapsed)) :cut? false}
+                                    {:delay-ms (max 0 (- sfx/run-cut-ms elapsed)) :cut? (some? (:cut natives))}
                                     (sfx/arrival-plan elapsed cut-ms (some? (:cut natives))))]
       (when cut?
         ;; The arrival's own triggers are timed by the synth; the cut by the
         ;; host, a few ms off at worst, which the fade covers.
         (go (<!! (timeout delay-ms))
             (call :cut {:group :descent
-                        :fade-ms (if later? (:later-cut-fade-ms duck) sfx/run-cut-fade-ms)})))
+                        :fade-ms (cond new-run? sfx/breath-cut-fade-ms
+                                       later? (:later-cut-fade-ms duck)
+                                       :else sfx/run-cut-fade-ms)})))
       (duck-arrival! delay-ms (not later?))
       (call :trigger (if new-run?
                        (sfx/first-arrival-shots delay-ms)
@@ -500,7 +502,7 @@
     ;; A new game's descent: the title theme finishes its bar under the duck.
     ;; Later descents have no theme playing, and end-theme does nothing.
     (call :end-theme title-hand-over)
-    (call :trigger (if (= 1 depth) (sfx/first-descent-shots) (sfx/descent-shots depth)))))
+    (call :trigger (if (= 1 depth) (sfx/first-descent-shots (some? (:cut natives))) (sfx/descent-shots depth)))))
 
 (defn menu!
   "Menu sounds: call with the screen being shown (nil for the game). Remembers
