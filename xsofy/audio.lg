@@ -229,8 +229,10 @@
    and big shots were judged against it; 0.5 (about −24) from 2026-11-10.
    0.32 (−3.9 dB, about −28) from 2026-11-14: at 0.5 Matt had to drop
    system volume to 50% where 75-80% should be comfortable. 0.25 (−2.1 dB
-   more) the same day, still a bit loud."
-  0.25)
+   more) the same day, still a bit loud. Back to 0.32 on 2027-01-01, which
+   reverses that: the game had come to sound quiet, and Matt chose it by ear
+   over 0.25 and 0.4 on builds that differed only in this number."
+  0.32)
 
 (def duck
   "The bed ducks under a floor change: after :delay-ms, down to :level of
