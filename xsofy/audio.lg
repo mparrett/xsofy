@@ -252,6 +252,10 @@
   ;; and shallower (0.3 from 0.2).
   {:level 0.3 :delay-ms 150 :down 0.23 :hold-ms 4200 :release 0.8
    :arrival-hold-ms 200 :arrival-release 1.8
+   ;; A new run's first descent stays ducked until arrive! lands it: a load
+   ;; slower than :hold-ms had the music rising under the wind (2027-01-01).
+   ;; Longer than any load, and there only so that the bed comes back at all.
+   :new-run-hold-ms 20000
    ;; Matt, 2026-11-24, on later floors: the run's stop should be a rapid
    ;; fade, not a cut; the bed starts back almost at once and is full by
    ;; about 1.5 s. The first entry keeps the values above.
@@ -382,7 +386,7 @@
         ;; host, a few ms off at worst, which the fade covers.
         (go (<!! (timeout delay-ms))
             (call :cut {:group :descent
-                        :fade-ms (cond new-run? sfx/breath-cut-fade-ms
+                        :fade-ms (cond new-run? sfx/wind-cut-fade-ms
                                        later? (:later-cut-fade-ms duck)
                                        :else sfx/run-cut-fade-ms)})))
       (duck-arrival! delay-ms (not later?))
@@ -500,7 +504,9 @@
   [depth & [_opts]]
   (when natives
     (swap! state assoc :going {:at (now) :seed depth :new-run? (= 1 depth)})
-    (duck!)
+    (if (= 1 depth)
+      (duck! (:new-run-hold-ms duck) (:release duck) (:delay-ms duck) 0)
+      (duck!))
     ;; A new game's descent: the title theme finishes its bar under the duck.
     ;; Later descents have no theme playing, and end-theme does nothing.
     (call :end-theme title-hand-over)
