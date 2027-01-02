@@ -527,20 +527,25 @@
 
 (deftest the-first-descent-slips-and-lands-on-its-feet
   (let [run (sfx/first-descent-shots true)
-        wind? (fn [t] (contains? #{:breath-1 :breath-2 :breath-3 :breath-4} (:shot t)))
+        wind? (fn [t] (contains? #{:fall-gust :fall-hills} (:shot t)))
         wind (filter wind? run)]
     (testing "it is one group, apart from the turn's"
       (is (every? #(= :descent (:group %)) run)))
     (testing "it opens on the game's own footstep"
       (is (= :step-pat (:shot (first run)))) (is (zero? (:delay-ms (first run)))))
-    (testing "wind fills the fall at an even pace, past any usual load, and
-              stays out of the echo the theme is using"
+    (testing "the wind starts with the slip and outlasts any usual load, out of
+              the echo the theme is using"
       (is (every? #(< (:delay-ms %) 1600) (remove wind? run)))
-      (is (= #{1200} (set (map - (map :delay-ms (rest wind)) (map :delay-ms wind)))))
-      (is (< 13000 (:delay-ms (last wind))))
+      (is (= [[:fall-gust 0] [:fall-hills 650] [:fall-hills 9450]]
+             (map (juxt :shot :delay-ms) wind)))
       (is (every? #(= 0 (:send %)) wind)))
-    (testing "an lg that cannot cut gets only what fits a usual descent"
-      (is (= 3 (count (filter wind? (sfx/first-descent-shots false))))))
+    (testing "the second wind takes over before the first ends, in step with it"
+      (let [hills (first (filter #(= :fall-hills (:name %)) sfx/custom-shots))
+            [a b] (map :delay-ms (rest wind))]
+        (is (< b (+ a (:gate-ms hills))))
+        (is (= 0 (mod (- b a) 2200)))))
+    (testing "an lg that cannot cut gets only the gust, which ends by itself"
+      (is (= [:fall-gust] (map :shot (filter wind? (sfx/first-descent-shots false))))))
     (testing "nothing passes undertone's gain cap"
       (is (every? #(<= (:gain %) 4) run))))
   (testing "the landing is two steps, the second 130 ms behind, both delayed"
